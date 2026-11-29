@@ -21,6 +21,9 @@ Usage:
     python3 watchlist.py --all                  # include SKIP rows
 """
 
+import toolkit_core as core
+from urllib.parse import urlencode
+
 import argparse
 import datetime
 import json
@@ -64,47 +67,13 @@ def fetch_json(url, timeout=30):
 # ---------------------------------------------------------------- title input
 
 def read_titles(path=None, inline=None):
-    """Read titles from a txt list or a CSV with a recognisable title column."""
-    if inline:
-        return [t.strip() for t in inline.split(",") if t.strip()]
-    if not path:
-        return []
-
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        # Full-line comments let an exported list carry its provenance instead
-        # of turning "# from the Oct receipt" into a title that never matches.
-        raw = [ln.strip() for ln in fh
-               if ln.strip() and not ln.lstrip().startswith("#")]
-    if not raw:
-        return []
-
-    header = raw[0].split(",")
-    lowered = [h.strip().strip('"').lower() for h in header]
-    idx = None
-    for i, h in enumerate(lowered):
-        if h in ("app title", "title", "name", "game", "game title"):
-            idx = i
-            break
-
-    if idx is not None and len(header) > 1:
-        out = []
-        for line in raw[1:]:
-            parts = re.split(r',(?=(?:[^"]*"[^"]*")*[^"]*$)', line)
-            if idx < len(parts):
-                t = parts[idx].strip().strip('"')
-                if t:
-                    out.append(t)
-        return out
-
-    return raw
+    return core.read_titles(path, inline)
 
 
 # ---------------------------------------------------------------- epic parsing
 
 def parse_dt(s):
-    if not s:
-        return None
-    return datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return core.parse_datetime(s)
 
 
 def _windows(groups):
@@ -115,8 +84,8 @@ def _windows(groups):
     return out
 
 
-def parse_epic(payload):
-    now = datetime.datetime.now(datetime.timezone.utc)
+def parse_epic(payload, now=None):
+    now = core.aware(now)
     els = payload["data"]["Catalog"]["searchStore"]["elements"]
     current, upcoming, seen = [], [], set()
 
@@ -131,7 +100,7 @@ def parse_epic(payload):
         active = []
         for start, end in _windows(promos.get("promotionalOffers")):
             s, e = parse_dt(start), parse_dt(end)
-            if s and e and s <= now <= e:
+            if s and e and s <= now < e:
                 active.append((s, e))
 
         soon = _windows(promos.get("upcomingPromotionalOffers"))
@@ -158,26 +127,54 @@ def parse_epic(payload):
 
 # ---------------------------------------------------------------- gfn catalog
 
-def load_catalog():
-    """Return [slug, ...] for every GFN game, cached to disk."""
-    os.makedirs(CACHE_DIR, exist_ok=True)
+def load_catalog(force=False):
+    from urllib.parse import urlsplit
+    import xml.etree.ElementTree as ET
+
     cache = os.path.join(CACHE_DIR, "gfn-slugs.json")
+    cached = None if force else core.read_cache(
+        cache, CACHE_TTL,
+        validate=lambda x: core.string_list(x) and bool(x),
+    )
+    if cached:
+        return cached["data"]
 
-    if os.path.exists(cache):
-        age = time.time() - os.path.getmtime(cache)
-        if age < CACHE_TTL:
-            with open(cache, encoding="utf-8") as fh:
-                return json.load(fh)
+    pending, visited, slugs = [SITEMAP_URL], set(), set()
+    while pending:
+        url = pending.pop()
+        if url in visited:
+            continue
+        visited.add(url)
+        if len(visited) > 100:
+            raise ValueError("GFN sitemap traversal exceeded safety limit")
+        root = ET.fromstring(fetch(url, timeout=60))
+        locations = [
+            node.text.strip()
+            for node in root.iter()
+            if node.tag.rsplit("}", 1)[-1] == "loc" and node.text
+        ]
+        if root.tag.rsplit("}", 1)[-1] == "sitemapindex":
+            for location in locations:
+                parsed = urlsplit(location)
+                if parsed.scheme != "https" or parsed.hostname != "gfndb.info":
+                    raise ValueError("unexpected external sitemap URL")
+                pending.append(location)
+            continue
+        for location in locations:
+            parsed = urlsplit(location)
+            parts = parsed.path.strip("/").split("/")
+            if (
+                parsed.hostname == "gfndb.info"
+                and len(parts) == 2 and parts[0] == "game"
+                and re.fullmatch(r"[a-z0-9-]+", parts[1])
+            ):
+                slugs.add(parts[1])
 
-    xml = fetch(SITEMAP_URL, timeout=60)
-    slugs = sorted({
-        m.rstrip("/").rsplit("/", 1)[-1]
-        for m in re.findall(r"<loc>\s*(.*?)\s*</loc>", xml)
-        if "/game/" in m
-    })
-    with open(cache, "w", encoding="utf-8") as fh:
-        json.dump(slugs, fh)
-    return slugs
+    if not slugs:
+        raise ValueError("GFN sitemap returned no game entries")
+    result = sorted(slugs)
+    core.write_cache(cache, result)
+    return result
 
 
 def slugify(title, drop_apostrophe=True):
@@ -220,16 +217,12 @@ def match(title, slug_set):
 
 
 def product_url(item):
-    """Direct store URL for a freebie, falling back to a store search.
-
-    Epic's API returns a readable slug for most titles but a bare 32-char hash
-    for some (e.g. Sorry We're Closed), and a hash is not a valid /p/ path.
-    """
     slug = (item.get("epic_slug") or "").strip()
     if slug and not re.fullmatch(r"[0-9a-f]{32}", slug):
         return f"https://store.epicgames.com/en-US/p/{slug}"
-    query = item["title"].replace(" ", "+")
-    return f"https://store.epicgames.com/en-US/browse?q={query}"
+    return "https://store.epicgames.com/en-US/browse?" + urlencode({
+        "q": item["title"]
+    })
 
 
 def print_links(current, upcoming):
@@ -255,28 +248,11 @@ def print_links(current, upcoming):
 
 
 def next_rotation(now=None):
-    """Next Thursday 11:00 US Eastern, returned in UTC.
-
-    Epic rotates at 11:00 ET, which is 15:00 UTC under EDT and 16:00 UTC under
-    EST. Hardcoding either one is wrong for half the year, so resolve the zone
-    instead of guessing the offset.
-    """
-    now = now or datetime.datetime.now(datetime.timezone.utc)
-    eastern = ZoneInfo("America/New_York")
-    local = now.astimezone(eastern)
-
-    target = local.replace(hour=11, minute=0, second=0, microsecond=0)
-    if target <= local:
-        target += datetime.timedelta(days=1)
-    while target.weekday() != 3:  # Thursday
-        target += datetime.timedelta(days=1)
-    return target.astimezone(datetime.timezone.utc)
+    return core.next_rotation(now)
 
 
 def clean_html(text):
-    text = re.sub(r"<script.*?</script>|<style.*?</style>", " ", text, flags=re.S)
-    text = re.sub(r"<[^>]+>", " ", text)
-    return re.sub(r"\s+", " ", text)
+    return core.html_text(text)
 
 
 STORE_PATTERN = re.compile(
@@ -285,45 +261,87 @@ STORE_PATTERN = re.compile(
 
 
 def parse_game_detail(body):
-    """Parse an already tag-stripped GFN game page.
-
-    Split out of game_detail so it can be tested without the network.
-
-    NVIDIA Bundle is a real store row on GFN pages ("NVIDIA Bundle . 101XP.Com"").
-    Leaving it out made those titles look store-less, when the truth is they are
-    listed on a store that no Epic or GOG claim can ever reach.
-
-    The status is matched against flat text, so a title that itself contains a
-    status word ("Some Delisted Game") can win over the page's real badge. That
-    is tolerated because only the exact value "Available" can enable a claim:
-    every misparse resolves to a not-playable status, never a false CLAIM.
-    """
-    status = re.search(r"\b(Available|Unavailable|Coming Soon|Delisted)\b", body)
-    tier = re.search(r"Membership\s+(Free tier|Premium required|\w+)", body)
-    verified = re.search(
-        r"Last verified[^0-9]{0,15}([0-9]{1,2} [A-Z][a-z]{2} [0-9]{4})", body
+    """Conservative parsing of structural text, not arbitrary word hits."""
+    lines = [
+        re.sub(r"\s+", " ", line).strip()
+        for line in body.splitlines() if line.strip()
+    ]
+    statuses = {"Available", "Unavailable", "Coming Soon", "Delisted"}
+    membership = next(
+        (i for i, line in enumerate(lines)
+         if line == "Membership" or line.startswith("Membership ")),
+        len(lines),
     )
+    found = [line for line in lines[:membership] if line in statuses]
+    status = found[0] if len(found) == 1 else "?"
+
+    text = "\n".join(lines)
+    tier_match = re.search(
+        r"(?:^|\n)Membership(?:[ \t]+|\n)(Free tier|Premium required)(?:$|\n)",
+        text,
+    )
+    verified_match = re.search(
+        r"(?:^|\n)Last verified(?:[ \t]+|\n)"
+        r"([0-9]{1,2} [A-Z][a-z]{2} [0-9]{4})(?:$|\n)",
+        text,
+    )
+    names = {
+        "Steam": "Steam", "Epic": "Epic", "Epic Games": "Epic",
+        "Ubisoft Connect": "Ubisoft Connect", "Xbox": "Xbox",
+        "EA App": "EA App", "GOG": "GOG", "Battle.net": "Battle.net",
+        "NVIDIA Bundle": "NVIDIA Bundle",
+    }
+    stores = set()
+    # Require a store-row structure and an "Open store" action.
+    for i, line in enumerate(lines):
+        if "Open store" not in line:
+            continue
+        for label, canonical in names.items():
+            if re.fullmatch(
+                re.escape(label) + r"\s*[·.]\s*.+?\s+Open store",
+                line,
+            ):
+                stores.add(canonical)
+        if line == "Open store":
+            for candidate in lines[max(membership + 1, i - 5):i]:
+                if candidate in names:
+                    stores.add(names[candidate])
     return {
-        "status": status.group(1) if status else "?",
-        "tier": tier.group(1) if tier else "?",
-        "verified": verified.group(1) if verified else "?",
-        "stores": sorted(set(STORE_PATTERN.findall(body))),
+        "status": status,
+        "tier": tier_match.group(1) if tier_match else "?",
+        "verified": verified_match.group(1) if verified_match else "?",
+        "stores": sorted(stores),
     }
 
 
-def game_detail(slug):
-    """Availability, tier, stores and verification date from the GFN game page."""
-    return parse_game_detail(clean_html(fetch(GAME_URL.format(slug=slug), timeout=25)))
+def game_detail(slug, force=False):
+    if not re.fullmatch(r"[a-z0-9-]+", slug):
+        raise ValueError("invalid GFN slug")
+    path = os.path.join(CACHE_DIR, "gfn-detail-" + slug + ".json")
+    cached = None if force else core.read_cache(
+        path, CACHE_TTL, validate=core.detail_is_valid,
+    )
+    if cached:
+        return cached["data"]
+    detail = parse_game_detail(
+        clean_html(fetch(GAME_URL.format(slug=slug), timeout=25))
+    )
+    if not core.detail_is_valid(detail):
+        raise ValueError("GFN page layout is unrecognized")
+    core.write_cache(path, detail)
+    return detail
 
 
 # ---------------------------------------------------------------- owned library
 
 def find_owned_file(explicit=None):
     if explicit:
-        return explicit if os.path.exists(explicit) else None
+        if not os.path.isfile(explicit):
+            raise FileNotFoundError(f"owned-library file not found: {explicit}")
+        return explicit
     for name in OWNED_CANDIDATES:
         candidate = os.path.join(HERE, name)
-        if os.path.exists(candidate):
+        if os.path.isfile(candidate):
             return candidate
     return None
 
@@ -341,49 +359,10 @@ def load_owned(path):
 
 # ---------------------------------------------------------------- verdicts
 
-def evaluate(item, slug_set, owned_slugs):
-    slug = match(item["title"], slug_set)
-    row = dict(item)
-    owned = any(v in owned_slugs for v in variants(item["title"]))
-    row["owned"] = owned
-
-    if not slug:
-        row.update(slug=None, status="not in catalog", stores=[], tier="-",
-                   verified="-")
-        if owned:
-            row["verdict"] = "OWNED"
-            row["why"] = "already in your library and not on GFN"
-        else:
-            row["verdict"] = "SKIP"
-            row["why"] = "no GFN entry at all"
-        return row
-
-    detail = game_detail(slug)
-    row.update(slug=slug, **detail)
-    playable = detail["status"] == "Available" and "Epic" in detail["stores"]
-    row["playable"] = playable
-
-    if owned:
-        row["verdict"] = "OWNED"
-        if detail["status"] != "Available":
-            row["why"] = f"already yours; GFN status is {detail['status']}"
-        elif playable:
-            row["why"] = "already yours and playable on GFN"
-        else:
-            only = ", ".join(detail["stores"]) or "no store listed"
-            row["why"] = f"already yours, but GFN lists {only} only"
-    elif detail["status"] != "Available":
-        row["verdict"] = "SKIP"
-        row["why"] = f"GFN status is {detail['status']}"
-    elif playable:
-        row["verdict"] = "CLAIM"
-        row["why"] = "new to you and streams on GFN via Epic"
-    else:
-        only = ", ".join(detail["stores"]) or "no store listed"
-        row["verdict"] = "NOT FOR GFN"
-        row["why"] = f"GFN lists {only} only -- Epic claim won't appear"
-
-    return row
+def evaluate(item, slug_set, owned_slugs, details=None, force=False):
+    return core.evaluate_store(
+        item, slug_set, owned_slugs, "Epic", details, force
+    )
 
 
 # ---------------------------------------------------------------- output
@@ -414,10 +393,7 @@ def main():
     args = ap.parse_args()
 
     if args.wait:
-        target = next_rotation()
-        delay = (target - datetime.datetime.now(datetime.timezone.utc)).total_seconds()
-        print(f"Waiting {int(delay // 60)} min for the {target:%Y-%m-%d %H:%M} UTC rotation...")
-        time.sleep(max(delay, 0) + 90)  # small grace period for Epic to publish
+        core.wait_for_rotation()
 
     try:
         payload = fetch_json(EPIC_URL, timeout=35)
@@ -456,7 +432,7 @@ def main():
             "current": rows_current,
             "upcoming": rows_upcoming,
         }, indent=2))
-        return 0
+        return int(any(r.get("error") for r in rows_all))
 
     print(f"Epic freebie watchlist -- {datetime.date.today().isoformat()}")
     print(f"GFN catalog: {len(slug_set):,} titles")
@@ -469,8 +445,9 @@ def main():
     if claims:
         print(f"\n*** NEW TO YOU + PLAYABLE: {', '.join(r['title'] for r in claims)}")
 
-    print_rows("FREE RIGHT NOW", rows_current)
-    print_rows("COMING UP", rows_upcoming)
+    visible = lambda rs: rs if args.all else [r for r in rs if r["verdict"] != "SKIP"]
+    print_rows("FREE RIGHT NOW", visible(rows_current))
+    print_rows("COMING UP", visible(rows_upcoming))
 
     owned_rows = [r for r in rows_all if r["verdict"] == "OWNED"]
     if owned_rows:
@@ -484,7 +461,7 @@ def main():
 
     print("\nReminder: an Epic claim only helps where GFN lists Epic. "
           "Freebies rotate Thursdays, late morning US Eastern.")
-    return 0
+    return int(any(r.get("error") for r in rows_all))
 
 
 if __name__ == "__main__":

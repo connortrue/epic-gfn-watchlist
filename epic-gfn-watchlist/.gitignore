@@ -10,3 +10,4 @@ owned.txt
 # scheduler output and the "this week is already done" marker
 weekly.log
 .last_weekly_run
+.last_cloud_run

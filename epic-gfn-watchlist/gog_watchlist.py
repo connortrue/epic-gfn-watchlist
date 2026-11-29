@@ -23,6 +23,9 @@ Stdlib only, no API keys. Usage:
     python3 gog_watchlist.py --refresh      # ignore the 12h cache
 """
 
+import toolkit_core as core
+from decimal import Decimal, InvalidOperation
+
 import argparse
 import datetime
 import json
@@ -62,134 +65,80 @@ DETAIL_CACHE_VERSION = 2  # bump when parsing changes, so stale parses are dropp
 
 
 def classify_products(raw):
-    """Turn raw catalog products into free items, flagging real giveaways.
-
-    Pure function, no network, so the giveaway branch can be tested even though
-    a giveaway is rarely live. A product is a giveaway when its base price is
-    above zero and its final price has fallen to zero; a base price of zero is
-    a permanently free title with no deadline.
-    """
     items = []
     for product in raw:
+        if not isinstance(product, dict):
+            continue
         price = product.get("price") or {}
-        base = ((price.get("baseMoney") or {}).get("amount") or "0.00")
-        final = ((price.get("finalMoney") or {}).get("amount") or "0.00")
-        if final not in ("0.00", "0", None):
-            continue
-
-        title = (product.get("title") or "").strip()
-        if not title:
-            continue
         try:
-            base_value = float(base)
-        except (TypeError, ValueError):
-            base_value = 0.0
-
-        items.append({
-            "title": title,
-            "slug": product.get("slug") or "",
-            "url": product.get("storeLink") or "",
-            "giveaway": base_value > 0,
-            "base_price": base_value,
-        })
+            base = Decimal(str(price["baseMoney"]["amount"]))
+            final = Decimal(str(price["finalMoney"]["amount"]))
+        except (KeyError, TypeError, InvalidOperation, ValueError):
+            continue
+        if (
+            not base.is_finite() or not final.is_finite()
+            or base < 0 or final != 0
+        ):
+            continue
+        title = (product.get("title") or "").strip()
+        if title:
+            items.append({
+                "title": title,
+                "slug": product.get("slug") or "",
+                "url": product.get("storeLink") or "",
+                "giveaway": base > 0,
+                "base_price": float(base),
+            })
     return items
 
 
 def load_free(force=False):
-    """Every GOG product currently priced at zero, cached for CACHE_TTL."""
-    os.makedirs(CACHE_DIR, exist_ok=True)
     cache = os.path.join(CACHE_DIR, "gog-free.json")
-
-    if not force and os.path.exists(cache):
-        if time.time() - os.path.getmtime(cache) < CACHE_TTL:
-            with open(cache, encoding="utf-8") as fh:
-                return json.load(fh)
-
-    raw, page = [], 1
-    while page <= PAGE_LIMIT:
+    cached = None if force else core.read_cache(
+        cache, CACHE_TTL,
+        validate=lambda x: isinstance(x, list) and all(
+            isinstance(i, dict) and isinstance(i.get("title"), str)
+            and isinstance(i.get("giveaway"), bool) for i in x
+        ),
+    )
+    if cached:
+        return cached["data"]
+    raw, seen_pages = [], set()
+    for page in range(1, PAGE_LIMIT + 1):
         data = fetch_json(CATALOG_URL.format(page=page), timeout=35)
-        batch = data.get("products") or []
+        batch = data.get("products")
+        if not isinstance(batch, list):
+            raise ValueError("GOG response has no product list")
+        fingerprint = json.dumps(batch, sort_keys=True)
+        if batch and fingerprint in seen_pages:
+            raise ValueError("GOG pagination repeated a page")
+        seen_pages.add(fingerprint)
         raw.extend(batch)
         if len(batch) < 48:
             break
-        page += 1
-        time.sleep(0.3)  # be polite; this endpoint is not a public API
-
+        if page == PAGE_LIMIT:
+            raise ValueError("GOG pagination limit reached; refusing partial cache")
+        time.sleep(0.3)
     items = classify_products(raw)
-
-    with open(cache, "w", encoding="utf-8") as fh:
-        json.dump(items, fh)
+    core.write_cache(cache, items)
     return items
 
 
-def load_detail_cache():
-    """Cached GFN detail pages, discarded when the parser version changes."""
-    path = os.path.join(CACHE_DIR, "gog-details.json")
-    if os.path.exists(path) and time.time() - os.path.getmtime(path) < CACHE_TTL:
-        try:
-            with open(path, encoding="utf-8") as fh:
-                payload = json.load(fh)
-        except (OSError, json.JSONDecodeError):
-            return {}
-        if payload.get("version") == DETAIL_CACHE_VERSION:
-            return payload.get("details") or {}
+def load_detail_cache(force=False):
+    # Per-game caches in watchlist.game_detail carry their own TTL.
+    # This mapping is deliberately run-local; it cannot renew old entries.
     return {}
 
 
 def save_detail_cache(details):
-    os.makedirs(CACHE_DIR, exist_ok=True)
-    path = os.path.join(CACHE_DIR, "gog-details.json")
-    try:
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump({"version": DETAIL_CACHE_VERSION, "details": details}, fh)
-    except OSError:
-        pass
+    # game_detail persists successful entries individually.
+    return None
 
 
-def evaluate(item, slug_set, owned_slugs, details):
-    """Same verdict vocabulary as the Epic watchlist, with GOG as the store."""
-    row = dict(item)
-    owned = any(v in owned_slugs for v in variants(item["title"]))
-    row["owned"] = owned
-
-    slug = match(item["title"], slug_set)
-    if not slug:
-        row.update(slug=None, status="not in catalog", stores=[], tier="-", verified="-")
-        if owned:
-            row["verdict"], row["why"] = "OWNED", "already yours; no GFN entry"
-        else:
-            row["verdict"], row["why"] = "SKIP", "no GFN entry at all"
-        return row
-
-    detail = details.get(slug)
-    if detail is None:
-        detail = game_detail(slug)
-        details[slug] = detail
-    row.update(slug=slug, **detail)
-
-    streams = detail["status"] == "Available" and "GOG" in detail["stores"]
-    row["playable"] = streams
-    only = ", ".join(detail["stores"]) or "no store listed"
-
-    if owned:
-        row["verdict"] = "OWNED"
-        if detail["status"] != "Available":
-            row["why"] = f"already yours; GFN status is {detail['status']}"
-        elif streams:
-            row["why"] = "already yours and playable on GFN"
-        else:
-            row["why"] = f"already yours, but GFN lists {only} only"
-    elif detail["status"] != "Available":
-        row["verdict"], row["why"] = "SKIP", f"GFN status is {detail['status']}"
-    elif streams:
-        row["verdict"] = "CLAIM"
-        row["why"] = ("free giveaway and streams on GFN via GOG" if item.get("giveaway")
-                      else "free to keep and streams on GFN via GOG")
-    else:
-        row["verdict"] = "NOT FOR GFN"
-        row["why"] = f"GFN lists {only} only -- a GOG copy won't appear"
-
-    return row
+def evaluate(item, slug_set, owned_slugs, details, force=False):
+    return core.evaluate_store(
+        item, slug_set, owned_slugs, "GOG", details, force
+    )
 
 
 def print_rows(rows):
@@ -234,14 +183,17 @@ def main():
         print(f"\n{len(keepers)} permanently free titles -- see --all for the full list.")
         return 0
 
-    slug_set = set(load_catalog())
-    owned_path = find_owned_file(args.owned)
+    slug_set = set(load_catalog(force=args.refresh))
+    owned_path = args.owned
+    if owned_path and not os.path.isfile(owned_path):
+        raise FileNotFoundError(owned_path)
     if args.owned and not owned_path:
         print(f"owned-library file not found: {args.owned}", file=sys.stderr)
     owned_slugs, owned_count = load_owned(owned_path)
 
     details = load_detail_cache()
-    rows = [evaluate(i, slug_set, owned_slugs, details) for i in giveaways + keepers]
+    rows = [evaluate(i, slug_set, owned_slugs, details, force=args.refresh)
+            for i in giveaways + keepers]
     save_detail_cache(details)
 
     worth = [r for r in rows if r["verdict"] in ("CLAIM", "OWNED")]
@@ -256,7 +208,7 @@ def main():
             "free_to_keep": len(keepers),
             "rows": rows,
         }, indent=2))
-        return 0
+        return int(any(r.get("error") for r in rows))
 
     print(f"GOG free -- {datetime.date.today().isoformat()}")
     print(f"GFN catalog: {len(slug_set):,} titles")
@@ -283,7 +235,7 @@ def main():
             print("-" * 100)
             print_rows(rest)
 
-    return 0
+    return int(any(r.get("error") for r in rows))
 
 
 if __name__ == "__main__":
