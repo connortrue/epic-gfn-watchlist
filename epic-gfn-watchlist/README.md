@@ -16,18 +16,27 @@ python3 watchlist.py
 
 No dependencies, no API keys. Python 3.8+.
 
-Output looks like:
+Output looks like (the `COMING UP` block is trimmed; a real run lists every current and
+upcoming freebie):
 
 ```
-Epic freebie watchlist -- 2026-11-04
-GFN catalog: 6,247 titles
+Epic freebie watchlist -- 2026-12-04
+GFN catalog: 6,424 titles
+Owned library: not loaded (pass --owned PATH, or drop epic-games.csv here)
 
-*** CLAIM THESE TODAY: Ghostrunner 2
+*** PLAYABLE ON GFN: Eternal Threads, Ghostrunner 2 (pass --owned to confirm which are new)
 
 FREE RIGHT NOW
-----------------------------------------------------------------------------------------------
-Sorry We're Closed      until 2026-11-05    NOT FOR GFN  GFN lists Steam only -- Epic claim won't appear
-    store: Steam | tier: Premium required | verified: 3 Nov 2026
+----------------------------------------------------------------------------------------------------
+Strange Antiquities                    2026-12-10              NOT FOR GFN GFN lists Steam only -- Epic claim won't appear
+    store: Steam | tier: Premium required | verified: 4 Dec 2026
+
+COMING UP
+----------------------------------------------------------------------------------------------------
+Eternal Threads                        2026-12-10 -> 2027-01-07 CLAIM       streams on GFN via Epic; pass --owned to confirm it is new
+    store: Epic, Steam | tier: Free tier | verified: 4 Dec 2026
+Mystery Game 1 - Holiday Sale 2026     2026-12-10 -> 2026-12-17 SKIP        title not revealed yet -- no title to compare
+    store: - | tier: - | verified: -
 ```
 
 Other modes:
@@ -95,10 +104,14 @@ are reported and skipped rather than guessed at.
 
 | Verdict | Meaning |
 |---|---|
-| `CLAIM` | New to you, on GFN **and** Epic is a listed store. Claim it and it appears in your library. |
+| `CLAIM` | On GFN, **and** Epic is a listed store. Claim it and it appears in your library. With `--owned`, also known to be new to you; without a library it asks for one rather than guessing. |
 | `OWNED` | Already in your Epic library. Nothing to claim; the note says whether that copy streams. |
 | `NOT FOR GFN` | On GFN, but Steam/other-store only. An Epic claim is dead weight. |
-| `SKIP` | Not in the GFN catalog at all (and not owned). |
+| `SKIP` | Not in the GFN catalog at all (and not owned), or an unannounced giveaway whose title Epic has not revealed yet. |
+
+Epic hides its holiday giveaways behind placeholder titles (`Mystery Game 1 - Holiday Sale 2026`).
+Those rows read `title not revealed yet -- no title to compare`, not `no GFN entry`, because there
+is nothing to look up until Epic names the game.
 
 ## Claim without Reddit
 

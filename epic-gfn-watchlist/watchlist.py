@@ -283,6 +283,11 @@ STORE_PATTERN = re.compile(
     r"\b(Steam|Epic|Ubisoft Connect|Xbox|EA App|GOG|Battle\.net|NVIDIA Bundle)\b"
 )
 
+# Epic hides unannounced giveaways behind placeholder titles such as
+# "Mystery Game 1 - Holiday Sale 2026". There is no title to look up, so
+# calling one "not in the catalog" would assert something unknowable.
+UNNAMED_RE = re.compile(r"^\s*mystery game\b", re.IGNORECASE)
+
 
 def parse_game_detail(body):
     """Parse an already tag-stripped GFN game page.
@@ -329,9 +334,13 @@ def find_owned_file(explicit=None):
 
 
 def load_owned(path):
-    """Return the set of slugs covered by the user's own games."""
+    """Return the set of slugs covered by the user's own games.
+
+    None means no list was loaded, which is not the same as an empty set:
+    "new to you" is only a fact once a library has actually been read.
+    """
     if not path:
-        return set(), 0
+        return None, 0
     titles = read_titles(path)
     owned = set()
     for t in titles:
@@ -344,13 +353,17 @@ def load_owned(path):
 def evaluate(item, slug_set, owned_slugs):
     slug = match(item["title"], slug_set)
     row = dict(item)
-    owned = any(v in owned_slugs for v in variants(item["title"]))
+    owned = owned_slugs is not None and any(
+        v in owned_slugs for v in variants(item["title"]))
     row["owned"] = owned
 
     if not slug:
         row.update(slug=None, status="not in catalog", stores=[], tier="-",
                    verified="-")
-        if owned:
+        if UNNAMED_RE.match(item["title"]):
+            row.update(status="not announced", verdict="SKIP",
+                       why="title not revealed yet -- no title to compare")
+        elif owned:
             row["verdict"] = "OWNED"
             row["why"] = "already in your library and not on GFN"
         else:
@@ -377,7 +390,11 @@ def evaluate(item, slug_set, owned_slugs):
         row["why"] = f"GFN status is {detail['status']}"
     elif playable:
         row["verdict"] = "CLAIM"
-        row["why"] = "new to you and streams on GFN via Epic"
+        # Without a library there is no way to know whether it is new, and
+        # the README's own Ghostrunner 2 case is a claim already owned.
+        row["why"] = ("new to you and streams on GFN via Epic"
+                       if owned_slugs is not None else
+                       "streams on GFN via Epic; pass --owned to confirm it is new")
     else:
         only = ", ".join(detail["stores"]) or "no store listed"
         row["verdict"] = "NOT FOR GFN"
@@ -467,7 +484,12 @@ def main():
 
     claims = [r for r in rows_all if r["verdict"] == "CLAIM"]
     if claims:
-        print(f"\n*** NEW TO YOU + PLAYABLE: {', '.join(r['title'] for r in claims)}")
+        names = ', '.join(r['title'] for r in claims)
+        if owned_slugs is not None:
+            print(f"\n*** NEW TO YOU + PLAYABLE: {names}")
+        else:
+            print(f"\n*** PLAYABLE ON GFN: {names}"
+                  " (pass --owned to confirm which are new)")
 
     print_rows("FREE RIGHT NOW", rows_current)
     print_rows("COMING UP", rows_upcoming)

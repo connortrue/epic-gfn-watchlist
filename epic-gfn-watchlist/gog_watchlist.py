@@ -149,7 +149,9 @@ def save_detail_cache(details):
 def evaluate(item, slug_set, owned_slugs, details):
     """Same verdict vocabulary as the Epic watchlist, with GOG as the store."""
     row = dict(item)
-    owned = any(v in owned_slugs for v in variants(item["title"]))
+    # owned_slugs is None when no library was loaded (see watchlist.load_owned).
+    owned = owned_slugs is not None and any(
+        v in owned_slugs for v in variants(item["title"]))
     row["owned"] = owned
 
     slug = match(item["title"], slug_set)
