@@ -138,6 +138,40 @@ class StoreParsing(unittest.TestCase):
         self.assertEqual(detail["stores"], [])
 
 
+class VerdictWording(unittest.TestCase):
+    """The digest must not assert what it has not loaded or cannot know."""
+
+    DETAIL = {"status": "Available", "tier": "Free tier",
+              "verified": "3 Dec 2026", "stores": ["Epic", "Steam"]}
+
+    def claim_row(self, owned_slugs):
+        item = {"title": "Some Game", "until": "2026-12-10",
+                "epic_slug": "some-game"}
+        with mock.patch.object(epic, "game_detail", return_value=dict(self.DETAIL)):
+            return epic.evaluate(item, {"some-game"}, owned_slugs)
+
+    def test_no_owned_list_never_claims_new_to_you(self):
+        unloaded = epic.load_owned(None)[0]
+        self.assertIsNone(unloaded)
+        row = self.claim_row(unloaded)
+        self.assertEqual(row["verdict"], "CLAIM")
+        self.assertNotIn("new to you", row["why"])
+        self.assertIn("--owned", row["why"])
+
+    def test_a_loaded_list_makes_new_to_you_a_fact(self):
+        row = self.claim_row(set())
+        self.assertIn("new to you", row["why"])
+
+    def test_unrevealed_mystery_title_is_not_called_absent(self):
+        item = {"title": "Mystery Game 1 - Holiday Sale 2026",
+                "from": "2026-12-10", "to": "2027-01-07", "epic_slug": ""}
+        row = epic.evaluate(item, {"some-game"}, set())
+        self.assertEqual(row["verdict"], "SKIP")
+        self.assertEqual(row["status"], "not announced")
+        self.assertIn("not revealed", row["why"])
+        self.assertNotIn("no GFN entry", row["why"])
+
+
 class GogClassification(unittest.TestCase):
     """Free-to-keep and giveaway are different things; only one expires."""
 

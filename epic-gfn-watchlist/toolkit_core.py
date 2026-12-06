@@ -306,7 +306,10 @@ def evaluate_store(item, slug_set, owned_slugs, store, details=None, force=False
     import watchlist as epic
 
     row = dict(item)
-    row["owned"] = bool(set(epic.variants(item["title"])) & set(owned_slugs))
+    # owned_slugs is None when no library was loaded (see watchlist.load_owned).
+    # "new to you" is only a fact once a library has actually been read.
+    row["owned"] = owned_slugs is not None and any(
+        v in owned_slugs for v in epic.variants(item["title"]))
     row["playable"] = False
     slug = epic.match(item["title"], slug_set)
     row.update(
@@ -332,6 +335,16 @@ def evaluate_store(item, slug_set, owned_slugs, store, details=None, force=False
                 error=f"{type(exc).__name__}: {exc}",
             )
 
+    # Epic hides unannounced giveaways behind placeholder titles such as
+    # "Mystery Game 1 - Holiday Sale 2026". There is no title to look up, so
+    # calling one "not in the catalog" would assert something unknowable.
+    if not slug and epic.UNNAMED_RE.match(item["title"]):
+        row.update(
+            status="not announced", verdict="SKIP",
+            why="title not revealed yet -- no title to compare",
+        )
+        return row
+
     if row["owned"]:
         row["verdict"] = "OWNED"
         row["why"] = (
@@ -353,7 +366,13 @@ def evaluate_store(item, slug_set, owned_slugs, store, details=None, force=False
         offer = ""
         if store == "GOG":
             offer = "giveaway; " if item.get("giveaway") else "free to keep; "
-        row["why"] = f"{offer}new to you on {store}; streams on GFN via {store}"
+        # Without a library there is no way to know whether it is new, and the
+        # README's own Ghostrunner 2 case is a claim already owned.
+        row["why"] = (
+            f"{offer}new to you on {store}; streams on GFN via {store}"
+            if owned_slugs is not None else
+            f"{offer}streams on GFN via {store}; pass --owned to confirm it is new"
+        )
     else:
         row["verdict"] = "NOT FOR GFN"
         listed = ", ".join(row["stores"]) or "no confirmed store"

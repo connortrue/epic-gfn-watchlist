@@ -259,6 +259,11 @@ STORE_PATTERN = re.compile(
     r"\b(Steam|Epic|Ubisoft Connect|Xbox|EA App|GOG|Battle\.net|NVIDIA Bundle)\b"
 )
 
+# Epic hides unannounced giveaways behind placeholder titles such as
+# "Mystery Game 1 - Holiday Sale 2026". There is no title to look up, so
+# calling one "not in the catalog" would assert something unknowable.
+UNNAMED_RE = re.compile(r"^\s*mystery game\b", re.IGNORECASE)
+
 
 def parse_game_detail(body):
     """Conservative parsing of structural text, not arbitrary word hits."""
@@ -347,9 +352,13 @@ def find_owned_file(explicit=None):
 
 
 def load_owned(path):
-    """Return the set of slugs covered by the user's own games."""
+    """Return the set of slugs covered by the user's own games.
+
+    None means no list was loaded, which is not the same as an empty set:
+    "new to you" is only a fact once a library has actually been read.
+    """
     if not path:
-        return set(), 0
+        return None, 0
     titles = read_titles(path)
     owned = set()
     for t in titles:
@@ -443,7 +452,12 @@ def main():
 
     claims = [r for r in rows_all if r["verdict"] == "CLAIM"]
     if claims:
-        print(f"\n*** NEW TO YOU + PLAYABLE: {', '.join(r['title'] for r in claims)}")
+        names = ', '.join(r['title'] for r in claims)
+        if owned_slugs is not None:
+            print(f"\n*** NEW TO YOU + PLAYABLE: {names}")
+        else:
+            print(f"\n*** PLAYABLE ON GFN: {names}"
+                  " (pass --owned to confirm which are new)")
 
     visible = lambda rs: rs if args.all else [r for r in rs if r["verdict"] != "SKIP"]
     print_rows("FREE RIGHT NOW", visible(rows_current))
