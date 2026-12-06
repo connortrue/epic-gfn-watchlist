@@ -25,6 +25,8 @@ from unittest import mock
 
 import gog_watchlist as gog
 import watchlist as epic
+import parse_receipts
+import toolkit_core as core
 import weekly
 
 
@@ -190,10 +192,9 @@ class GogClassification(unittest.TestCase):
 
     def test_title_less_and_priceless_products_survive(self):
         self.assertEqual(gog.classify_products([{"title": "   "}]), [])
-        # missing price block is treated as free rather than crashing
+        # a missing price block is rejected instead of treated as free
         items = gog.classify_products([{"title": "No Price", "slug": "no_price"}])
-        self.assertEqual(len(items), 1)
-        self.assertFalse(items[0]["giveaway"])
+        self.assertEqual(items, [])
 
     def test_link_and_slug_are_carried_through(self):
         items = gog.classify_products([gog_product(slug="x", link="https://example.test/x")])
@@ -282,8 +283,12 @@ class Schedule(unittest.TestCase):
     def test_grace_period_holds_an_early_run_back(self):
         # 11:10 ET is inside the 15-minute grace, so last week still counts.
         early = self.ROTATION + datetime.timedelta(minutes=10)
+        # Oct 29 was still daylight time (UTC-4), so the preceding
+        # rotation is 15:00 UTC, not 16:00 UTC: weekly arithmetic
+        # is in US Eastern.
         self.assertEqual(weekly.settled_rotation(early),
-                         self.ROTATION - datetime.timedelta(days=7))
+                         datetime.datetime(2026, 10, 29, 15, 0,
+                                           tzinfo=datetime.timezone.utc))
 
     def test_never_ran_is_due(self):
         self.assertIsNone(weekly.skip_reason(self.AFTER, stamp=self.stamp))
@@ -297,7 +302,7 @@ class Schedule(unittest.TestCase):
         self.record_run(self.AFTER)
         reason = weekly.skip_reason(self.AFTER + datetime.timedelta(days=1),
                                     stamp=self.stamp)
-        self.assertIn("already ran", reason)
+        self.assertIn("already handled", reason)
 
     def test_before_the_rotation_is_skipped(self):
         self.record_run(self.ROTATION - datetime.timedelta(days=7)
@@ -308,6 +313,126 @@ class Schedule(unittest.TestCase):
         with open(self.stamp, "w") as fh:
             fh.write("not a timestamp")
         self.assertIsNone(weekly.skip_reason(self.AFTER, stamp=self.stamp))
+
+
+
+class RotationDST(unittest.TestCase):
+    """Weekly arithmetic is in US Eastern, so rotations shift across DST."""
+
+    def test_spring_forward_preceding_rotation(self):
+        # Mar 12 2026 is daylight time: rotation 11:00 EDT = 15:00 UTC.
+        rotation = datetime.datetime(2026, 3, 12, 15, 0, tzinfo=datetime.timezone.utc)
+        after = rotation + datetime.timedelta(minutes=20)
+        self.assertEqual(weekly.settled_rotation(after), rotation)
+        early = rotation + datetime.timedelta(minutes=10)
+        # Mar 5 was still standard time: 11:00 EST = 16:00 UTC.
+        self.assertEqual(weekly.settled_rotation(early),
+                         datetime.datetime(2026, 3, 5, 16, 0,
+                                           tzinfo=datetime.timezone.utc))
+
+    def test_fall_back_preceding_rotation(self):
+        # Nov 5 2026 is standard time: rotation 11:00 EST = 16:00 UTC.
+        rotation = datetime.datetime(2026, 11, 5, 16, 0, tzinfo=datetime.timezone.utc)
+        early = rotation + datetime.timedelta(minutes=10)
+        # Oct 29 was still daylight time: 11:00 EDT = 15:00 UTC.
+        self.assertEqual(weekly.settled_rotation(early),
+                         datetime.datetime(2026, 10, 29, 15, 0,
+                                           tzinfo=datetime.timezone.utc))
+
+
+class WeeklyStamps(unittest.TestCase):
+    """A failed run must not stamp its rotation; a good run must."""
+
+    ROTATION = datetime.datetime(2026, 11, 5, 16, 0, tzinfo=datetime.timezone.utc)
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.stamp = os.path.join(self.dir, ".last_weekly_run")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_failed_run_does_not_stamp(self):
+        with mock.patch.object(weekly.core, "prepare_weekly",
+                               return_value=self.ROTATION), \
+             mock.patch.object(weekly, "run", return_value=1), \
+             mock.patch.object(weekly, "STAMP", self.stamp):
+            self.assertEqual(weekly.main(["--if-due"]), 1)
+        self.assertIsNone(weekly.last_run(self.stamp))
+
+    def test_successful_run_stamps_that_rotation(self):
+        with mock.patch.object(weekly.core, "prepare_weekly",
+                               return_value=self.ROTATION), \
+             mock.patch.object(weekly, "run", return_value=0), \
+             mock.patch.object(weekly, "STAMP", self.stamp):
+            self.assertEqual(weekly.main(["--if-due"]), 0)
+        self.assertEqual(weekly.last_run(self.stamp), self.ROTATION)
+
+
+class StoreOwnership(unittest.TestCase):
+    """Ownership is per store: an Epic copy must not suppress a GOG claim."""
+
+    @staticmethod
+    def detail(stores, status="Available"):
+        return {"status": status, "tier": "Free tier", "verified": "3 Nov 2026",
+                "stores": stores}
+
+    def test_epic_ownership_does_not_suppress_gog_claim(self):
+        item = {"title": "Some Game", "slug": "some-game", "url": "",
+                "giveaway": True, "base_price": 29.99}
+        row = core.evaluate_store(item, {"some-game"}, set(), "GOG",
+                                  {"some-game": self.detail(["GOG"])})
+        self.assertEqual(row["verdict"], "CLAIM")
+
+    def test_gog_ownership_suppresses_gog_claim(self):
+        item = {"title": "Some Game", "slug": "some-game", "url": "",
+                "giveaway": True, "base_price": 29.99}
+        row = core.evaluate_store(item, {"some-game"}, {"some-game"}, "GOG",
+                                  {"some-game": self.detail(["GOG"])})
+        self.assertEqual(row["verdict"], "OWNED")
+
+    def test_load_ownership_splits_stores(self):
+        with tempfile.TemporaryDirectory() as d:
+            epic_path = os.path.join(d, "epic.txt")
+            gog_path = os.path.join(d, "gog.txt")
+            with open(epic_path, "w") as fh:
+                fh.write("Eternal Threads\n")
+            with open(gog_path, "w") as fh:
+                fh.write("Bread and Fred\n")
+            owned, count = core.load_ownership(epic_path, gog_path)
+        self.assertIn("eternal-threads", owned["Epic"])
+        self.assertIn("bread-and-fred", owned["GOG"])
+        self.assertNotIn("bread-and-fred", owned["Epic"])
+        self.assertEqual(count, 2)
+
+
+class ReceiptEmail(unittest.TestCase):
+    """A .eml receipt must be MIME-decoded, not read as raw text."""
+
+    def test_base64_plain_body_is_decoded(self):
+        import base64
+        body = (
+            "HERE'S WHAT YOU ORDERED\n"
+            "Description:\nPublisher:\nPrice:\n"
+            "Some Game\nSome Publisher\n$0.00\n"
+            "TOTAL:\n$0.00\n"
+        )
+        eml = (
+            "From: Epic Games <receipts@epicgames.com>\n"
+            "Content-Type: text/plain; charset=\"utf-8\"\n"
+            "Content-Transfer-Encoding: base64\n\n"
+            + base64.b64encode(body.encode()).decode() + "\n"
+        ).encode()
+        with tempfile.NamedTemporaryFile(suffix=".eml", delete=False) as fh:
+            fh.write(eml)
+            path = fh.name
+        try:
+            text = parse_receipts.read_receipt_file(path)
+            self.assertIn("HERE'S WHAT YOU ORDERED", text)
+            titles, _ = parse_receipts.parse_receipt(text)
+            self.assertEqual(titles, ["Some Game"])
+        finally:
+            os.unlink(path)
 
 
 if __name__ == "__main__":

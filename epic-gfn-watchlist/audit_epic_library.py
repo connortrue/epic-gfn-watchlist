@@ -21,6 +21,8 @@ Input: a plain text file with one title per line, or a CSV (Legendary's
 Requires nothing but the standard library and network access.
 """
 
+import toolkit_core as core
+
 import argparse
 import concurrent.futures
 import json
@@ -29,7 +31,7 @@ import re
 import sys
 import urllib.error
 
-from watchlist import game_detail, load_catalog, read_titles, variants
+from watchlist import CACHE_TTL, game_detail, load_catalog, read_titles, variants
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DETAIL_CACHE = os.path.join(HERE, ".cache", "details.json")
@@ -48,17 +50,26 @@ def match(title, slug_set):
 
 
 def load_detail_cache():
-    try:
-        with open(DETAIL_CACHE, encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, json.JSONDecodeError):
-        return {}
+    # Envelope cache: entries expire after CACHE_TTL, and a truncated
+    # or partial write never counts as a good cache.
+    payload = core.read_cache(
+        DETAIL_CACHE, CACHE_TTL,
+        validate=lambda d: isinstance(d, dict) and all(
+            isinstance(v, dict) and isinstance(v.get("status"), str)
+            for v in d.values()
+        ),
+    )
+    return payload["data"] if payload else {}
 
 
 def save_detail_cache(cache):
-    os.makedirs(os.path.dirname(DETAIL_CACHE), exist_ok=True)
-    with open(DETAIL_CACHE, "w", encoding="utf-8") as fh:
-        json.dump(cache, fh, indent=1)
+    # Error entries are transient: never persist them, or one bad
+    # fetch would mark a title UNKNOWN forever.
+    clean = {
+        slug: detail for slug, detail in cache.items()
+        if isinstance(detail, dict) and detail.get("status") not in ("error", "?")
+    }
+    core.write_cache(DETAIL_CACHE, clean)
 
 
 # ---------------------------------------------------------------- audit

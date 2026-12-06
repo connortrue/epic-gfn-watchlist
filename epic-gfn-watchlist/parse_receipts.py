@@ -16,6 +16,9 @@ Usage:
 Stdlib only. No network, no API keys.
 """
 
+from email import policy
+from email.parser import BytesParser
+
 import argparse
 import glob
 import html
@@ -133,8 +136,10 @@ def main(argv=None):
     ap.add_argument("files", nargs="*", help="receipt .txt/.html/.eml files")
     ap.add_argument("--dir", metavar="PATH", help="scan a folder recursively for receipts")
     ap.add_argument("--json", action="store_true", help="emit structured output with dates and totals")
+    ap.add_argument("--exclude-paid", action="store_true",
+                    help="skip receipts whose total is above $0.00")
     ap.add_argument("--include-paid", action="store_true",
-                    help="keep receipts whose total is above $0.00")
+                    help="deprecated alias; paid receipts are included by default")
     args = ap.parse_args(argv)
 
     files = collect_files(args.files, args.dir)
@@ -145,8 +150,7 @@ def main(argv=None):
     receipts, owned, skipped = [], set(), 0
     for path in files:
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as fh:
-                raw = fh.read()
+            raw = read_receipt_file(path)
         except OSError as exc:
             print(f"skip {path}: {exc}", file=sys.stderr)
             continue
@@ -155,7 +159,7 @@ def main(argv=None):
         if not titles:
             print(f"skip {os.path.basename(path)}: no order block found", file=sys.stderr)
             continue
-        if meta.get("total") not in (None, 0.0) and not args.include_paid:
+        if meta.get("total") not in (None, 0.0) and args.exclude_paid:
             skipped += 1
             continue
 
@@ -173,7 +177,7 @@ def main(argv=None):
 
     for title in sorted(owned, key=str.lower):
         print(title)
-    print(f"\n{len(owned)} owned titles from {len(receipts)} free receipts "
+    print(f"\n{len(owned)} owned titles from {len(receipts)} receipts "
           f"({skipped} paid receipts skipped)", file=sys.stderr)
     # Nothing parsed is a failure, not an empty library -- otherwise a broken
     # export silently yields an empty owned list and every freebie looks new.
@@ -182,3 +186,43 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+def _message_text(msg):
+    """Best text body from a parsed .eml message: plain text first, HTML next."""
+    if msg.is_multipart():
+        plain = html_text = None
+        for part in msg.walk():
+            if part.is_multipart():
+                continue
+            ctype = part.get_content_type()
+            try:
+                body = part.get_content()
+            except Exception:
+                continue
+            if not isinstance(body, str):
+                continue
+            if ctype == "text/plain" and plain is None:
+                plain = body
+            elif ctype == "text/html" and html_text is None:
+                html_text = body
+        return plain if plain is not None else (html_text or "")
+    try:
+        body = msg.get_content()
+    except Exception:
+        return ""
+    return body if isinstance(body, str) else ""
+
+
+def read_receipt_file(path):
+    """Receipt text from a file: MIME-decoded for .eml, plain UTF-8 otherwise.
+
+    Reading raw .eml as UTF-8 text does not decode MIME bodies,
+    quoted-printable, or base64, so the order block never parses.
+    """
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if path.lower().endswith(".eml"):
+        try:
+            return _message_text(BytesParser(policy=policy.default).parsebytes(data))
+        except Exception:
+            pass
+    return data.decode("utf-8", "replace")

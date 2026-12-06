@@ -1,4 +1,4 @@
-# Epic freebie → GeForce NOW watchlist
+# Epic freebie → cloud gaming watchlist
 
 Every Thursday Epic gives away one or two games. Most of them are useless on
 GeForce NOW, because **GFN support is per-title *and* per-store**: a game can be
@@ -7,6 +7,12 @@ nothing at all.
 
 This script answers one question each week: *which freebies will actually show
 up in my GFN library?*
+
+It now also answers the wider question, because GeForce NOW is not the only way
+to play: *where can I actually play this freebie?* See **Multi-service check**
+below. `watchlist.py` and `weekly.py` are unchanged; the multi-service check
+is new code (`cloud_watchlist.py`, `clouds.py`, `epic_deals.py`,
+`weekly_cloud.py`) on top of them.
 
 ## Run it
 
@@ -145,13 +151,24 @@ Scope worth knowing: this feed carries **PC** freebies only. Epic's Android and 
 
 ```bash
 python3 -m unittest -v test_toolkit
+python3 -m unittest -v test_cloud
 ```
 
-30 offline tests, stdlib `unittest` only — no network, no fixture files, runs in about 2ms. They cover the three places a manual run cannot reach:
+63 offline tests in total (30 in `test_toolkit`, 33 in `test_cloud`), stdlib
+`unittest` only — no network, no fixture files, runs in under a second. The
+toolkit tests cover the three places a manual run cannot reach:
 
 - **The GOG giveaway branch.** It only fires while a 100%-off promotion is live, so in practice it had never executed.
 - **Slug matching.** The `SOLAS 128` → `2` and `Dungeon Drafters` → `raft` false positives that forced strict matching in the first place.
 - **Store parsing**, including `NVIDIA Bundle` titles, which used to report as "no store listed" when they are simply not claimable via Epic or GOG.
+
+The cloud tests cover the new code: the CloudBase and Cloud Dosage list parsers
+(game cards only, section headings excluded), the displaycatalog title lookup,
+the Epic 100%-off deals filter (live base games only, never editions, add-ons
+or expired windows), the GraphQL pagination rule (the endpoint caps a page at
+40 no matter what count is asked for, so the scan advances by the batch
+actually returned), the deal dedupe (a game in both the rotation feed and the
+deals list is shown once), the bucketing, and the cloud-PC rule.
 
 One known limitation is documented rather than tested: status is matched against flattened page text, so a title that itself contains a status word can win over the real badge. That is harmless because only the exact value `Available` can enable a `CLAIM` — every misparse resolves to a not-playable status.
 
@@ -212,6 +229,107 @@ The installer prefers `crontab`, falls back to a systemd user timer (which
 survives sleep via `Persistent=true`), and tells you the one-line `apt install
 cron` if a ChromeOS container has neither. Re-running it replaces the entries
 rather than duplicating them.
+
+## Multi-service check
+
+GeForce NOW is not the only way to play, and a GFN-only lens says "nothing
+today" in weeks when free games are still worth claiming. `cloud_watchlist.py`
+checks each week's Epic freebies, the off-rotation 100%-off Epic deals, and the
+GOG giveaways against every cloud service the tool can load real data for:
+
+```bash
+python3 cloud_watchlist.py
+```
+
+```
+Free games vs every way to play -- 2026-11-27
+You have: gfn-free
+  Amazon Luna: 90 titles (cloudbase.gg/luna-games/)
+  Boosteroid: 1801 titles (cloudbase.gg/boosteroid-games/)
+  Blacknut: 1058 titles (clouddosage.com gamelists)
+  Xbox Cloud Gaming: 515 titles (catalog.gamepass.com (Game Pass list))
+
+CLAIM NOW -- streams on a service you have
+  [Epic] Eternal Threads      GFN:CLAIM(free) | Luna:- | Xbox:- | Boost:- | Blacknut:-
+
+WORTH CLAIMING -- streams on a service you don't have yet
+  [Epic] Bread and Fred       GFN:SKIP | Luna:- | Xbox:- | Boost:YES | Blacknut:-
+```
+
+Buckets, in order: **CLAIM NOW** (the claim unlocks play on a service you
+already have), **WORTH CLAIMING** (the claim unlocks play on a service you
+don't have yet, GFN Premium or Boosteroid), **ON A SUBSCRIPTION** (already
+playable on Luna / Xbox Cloud / Blacknut, so the claim is optional), **ALREADY
+YOURS**, and **NOWHERE** (not playable on any tracked service). Every row
+carries a per-service matrix, and `--json` carries the whole thing
+machine-readable. Flags: `--all`, `--links`, `--json`, `--owned`, `--refresh`,
+`--include-demos`, plus `--have` and `--services` (below).
+
+### Services and where their data comes from
+
+| Service | Source | What the tool knows | Cost to play |
+|---|---|---|---|
+| GeForce NOW | gfndb.info (sitemap + per-game pages) | Per-title and per-store, tier, verified date | Free tier or Premium |
+| Amazon Luna | cloudbase.gg list pages | Membership only (per-game plan is on the game's page, not the list) | Standard included with Prime; Premium extra |
+| Xbox Cloud Gaming | catalog.gamepass.com sigls v2 + displaycatalog, no auth | Game Pass list only (515 titles), **not** the full "stream your own games" list | Needs Game Pass Ultimate for cloud streaming |
+| Boosteroid | cloudbase.gg list pages | Membership only; confirm which store version on the game's page | Paid plans |
+| Blacknut | clouddosage.com gamelists | Membership only | Paid subscription |
+| Shadow / airgpu / CloudDeck | Rule, no catalog | Any PC game you own works, a few anti-cheat titles aside | Paid plans |
+
+No service has a public API except the Xbox Game Pass catalog, so Luna,
+Boosteroid and Blacknut are read from aggregator list pages (see `SURVEY.md`
+for the full survey, including licenses). A service whose catalog cannot be
+loaded is marked **UNKNOWN** for the run, never guessed at, and the digest says
+so. All catalogs are cached 12 hours in `.cache/`, like the GFN catalog.
+
+Two store rules carry over. Boosteroid does not carry GOG games, so a GOG claim
+never counts for Boosteroid (it shows `n/a`). And on a subscription service
+the claiming store is irrelevant: the game is already in the catalog, claim or
+no claim, which is why those land in ON A SUBSCRIPTION instead of CLAIM NOW.
+
+### Tell it what you have
+
+```bash
+python3 cloud_watchlist.py --have gfn-free,luna
+```
+
+`--have` is the set of services you already have access to; it decides which
+claims land in CLAIM NOW. The default is `gfn-free` only. Values: `gfn-free`,
+`gfn-premium`, `luna`, `xbox`, `boosteroid`, `blacknut`. `--services` limits
+which services are checked at all, e.g. `--services gfn,luna,xbox` skips the
+heavier Boosteroid and Blacknut loads.
+
+Local play, stated plainly: a Chromebook cannot run PC games locally, and a
+PS4 is a different platform, so these freebies only help if they stream
+somewhere or you have a PC. The digest prints that, and the cloud-PC note,
+every run.
+
+### Off-rotation 100%-off Epic deals
+
+The weekly `freeGamesPromotions` feed only lists the rotating giveaways. It
+misses 100%-off store discounts that run on their own schedule. The case that
+exposed this: `Contractor: The Clean Up Part II`, free until 2 Dec 2026, which
+never appears in the rotation feed. `epic_deals.py` closes the gap with Epic's
+own GraphQL endpoint (`store.epicgames.com/graphql`, `Catalog.searchStore`,
+undocumented but public and unauthenticated): it pages the on-sale base-game
+catalog and keeps only live 100%-off base games. Deals are deduped against the
+rotation feed, so a game in both lists (Bread and Fred this week) is shown
+once. The endpoint caps a page at 40 elements no matter what count is asked
+for, so the scan advances by the batch actually returned. It has returned 403s
+behind Cloudflare bot protection in the past, so a failure marks the deals
+section UNKNOWN instead of crashing the run.
+
+### Weekly multi-service digest
+
+```bash
+python3 weekly_cloud.py
+```
+
+Same buckets as `cloud_watchlist.py`, in one digest with its own rotation
+stamp (`.last_cloud_run`), so it can be cron'd independently of `weekly.py`.
+`--if-due` runs only if a rotation is unhandled; `--wait` sleeps until the
+Thursday rotation first. It is **not** wired into the existing cron schedule —
+that is a decision for the owner, not this change.
 
 ## GOG freebies
 
@@ -288,6 +406,12 @@ To have the full comparison land in your inbox:
 - **Catalog source.** `gfndb.info` — a GeForce NOW-only catalog (~6,200 titles)
   with per-game availability, stores and a verification date. It is fetched from
   the site's sitemap and cached for 12 hours in `.cache/`.
+- **Multi-service sources.** Luna and Boosteroid come from cloudbase.gg list
+  pages, Blacknut from clouddosage.com gamelists, Xbox Cloud Gaming from the
+  public Game Pass catalog API (Game Pass list only, not the full xCloud list),
+  and the off-rotation Epic deals from Epic's own GraphQL endpoint. All are
+  cached 12 hours. A service that cannot be loaded is marked UNKNOWN, never
+  guessed. Full survey, with licenses, in `SURVEY.md`.
 - **Matching is strict on purpose.** Exact slug plus a few conservative variants
   only. Loose substring matching previously produced false positives
   (`SOLAS 128` matched a slug called `2`, `Dungeon Drafters` matched `raft`).
