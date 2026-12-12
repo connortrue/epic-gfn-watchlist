@@ -147,6 +147,105 @@ Cron alternative for a machine that stays on:
 
 Scope worth knowing: this feed carries **PC** freebies only. Epic's Android and iOS free games are separate claim items and don't appear in `freeGamesPromotions`, which is why third-party "everything at once" links sometimes list more rows than this does.
 
+## Free game tracker page
+
+One page for free and included games across five services, built for a phone:
+
+```bash
+python3 fetch_free_games.py     # network: writes data/free-games.json
+python3 build_site.py           # no network: writes site/index.html
+```
+
+Two steps on purpose. A schedule runs only the first one; the second never
+fetches, so a build is repeatable and a failed source still produces a page.
+The output is one static HTML file with inline CSS and no JavaScript, no login
+and no keys.
+
+What the page shows, top to bottom:
+
+1. **What to play this week**, one sentence built from the play order.
+2. **Your play order**, from `data/my-list.txt`. One row per game: name,
+   service, when it leaves, how many days that is, and a flag when it is under
+a week. The top row is the one that runs out first.
+3. **Row counts** for every service, dates and unknowns.
+4. **One section per service**, every row with the same shape.
+5. **Where these dates come from**, one line per source.
+
+### Sources, and how much to trust each date
+
+| Service | Read from | The date is |
+|---|---|---|
+| Amazon Luna | the monthly Luna post on amazongamestudios.com, plus **two third-party sources** for leaving dates: `data/luna-leaving.csv` (hand-recorded) and the GameScriptions Luna Standard catalogue | **additions only** from Amazon: it states which games join Prime and never states when one leaves. Every Luna end date is therefore third-party, ranked lowest, and labelled with which third party said it |
+| Xbox Cloud | xbox.com/play/free-to-play, then Microsoft's displaycatalog for the titles | **no end date exists**: free-to-play games have none, so those rows are unknown by design |
+| PlayStation Plus | the PlayStation.Blog PS Plus feed | **published** by Sony: first day to last day of the monthly window |
+| Epic | Epic's `freeGamesPromotions` feed | **published** by Epic, per giveaway |
+| Steam | Steam store search, then each store page | **published** by Steam: "Free to keep when you get it before <date>" |
+
+The rule is the same everywhere: a date that no source states is shown as
+`unknown` with the reason, never filled in.
+
+### Luna leaving dates: two third parties, both labelled
+
+Amazon publishes no leaving date for Luna Standard, so every Luna end date
+comes from a third party. There are two sources:
+
+1. **`data/luna-leaving.csv`** — a hand record. Edit it when you see a leaving
+date in the Luna app or in a tracker you trust, and put where you saw it in the
+`source` column. The `leaving` column takes `2026-12-20` for a day, or
+`2027-01` when only the month is known, which the page shows as a month promise.
+2. **The GameScriptions tracker** (`gamescriptions.com/subscription/service/luna_standard`)
+— read on every fetch. It dates only the games it lists as leaving, and in the
+build shown here that was 4 titles, all of which agreed with the CSV.
+
+Every promise carries `origin: "third-party"` and a `label` naming which third
+party it was. On the page each such row shows a `third party · <name>` tag, so
+nobody can mistake it for a date Amazon published.
+
+**When the two disagree, nothing is chosen quietly.** Both dates are kept: the
+provider's date sits on the promise, the other sits under `others`, and the row
+shows a box naming each source and its date. The earlier date sets the play
+order, and the page says so: a game that leaves sooner is the one that can be
+missed.
+
+A game the tracker lists with no date keeps `unknown` and says so in its own
+words: `The GameScriptions tracker lists this game with no leaving date either.`
+That is how the 8 December arrivals read. The tracker cannot date them because
+it has no date for them, and the page never fills the gap with a guess. If the
+tracker later lists one of them as leaving, the date arrives on its own and the
+CSV needs no edit.
+
+### Your list, and the order
+
+`data/my-list.txt` is one title per line, `#` for comments. Matching ignores
+case, punctuation and a leading "The", so a store's spelling of a game joins to
+your spelling. Rows sort by what runs out first, then by month-only promises,
+then by unknown. An empty list is not an error: the section says so.
+
+### When a source fails, or needs a key
+
+A failed fetch keeps the last good rows from `data/free-games.json`, and those
+rows are marked stale with the date of the last good read. A source that would
+need a token declares `token_env` in `freetracker/sources.py`; when the variable
+is missing the source is skipped and the same stale rule applies. No source
+needs a key today.
+
+### Tests
+
+```bash
+python3 -m unittest -v test_freetracker
+```
+
+56 offline tests: date and month parsing including the year rollover, the
+under-a-week boundary, the sort order, the week sentence, the Luna and
+PlayStation parsers, the Xbox edition collapse, the Steam search parser, and
+the page itself (days shown, unknown shown, escape, stale marker).
+
+14 of them cover the third-party Luna path: the tracker parser (a dated card
+and an undated one), the edition join that stops one game becoming two, a
+tracker date filling an unknown row, two sources agreeing, **two sources
+disagreeing with both dates and both labels kept**, a tracker entry with no
+date, and the `third party · <name>` tag on the page.
+
 ## Tests
 
 ```bash

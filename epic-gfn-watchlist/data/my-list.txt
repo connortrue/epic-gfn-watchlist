@@ -1,0 +1,15 @@
+# Games you want to play, one per line. This is Connor's list.
+#
+# The play order at the top of the page is built from these titles: the page
+# matches each one to a tracked service, then sorts by what runs out first.
+# A title that no service lists this week simply does not appear. Case,
+# punctuation and a leading "The" do not matter.
+#
+# Comment lines like this one are ignored.
+Tony Hawk's Pro Skater 3+4
+Dragon Ball Xenoverse 2
+Amnesia: The Bunker
+Time on Frog Island
+Trepang2
+House of Golf 2
+WRC Generations

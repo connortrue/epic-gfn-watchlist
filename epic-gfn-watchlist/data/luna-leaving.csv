@@ -1,0 +1,19 @@
+# Luna games with a leaving date somebody published.
+#
+# Amazon publishes which games join Prime each month and never publishes when
+# one leaves, so this file is the only place a Luna end date can come from.
+# Every row here is labelled "third-party" on the page. It is a hand record,
+# not a scrape: edit it when you see a leaving date in the Luna app or in a
+# tracker you trust, and put where you saw it in the source column.
+#
+# format: title,leaving,source
+# leaving is YYYY-MM-DD, or YYYY-MM when only a month is known. A month value
+# is shown as a month promise, never as a day.
+title,leaving,source
+Time on Frog Island,2026-12-15,"GameScriptions, 7 Games Leaving Amazon Luna, 1 Dec 2026"
+House of Golf 2,2026-12-19,"GameScriptions, 7 Games Leaving Amazon Luna, 1 Dec 2026"
+WRC Generations,2026-12-20,"GameScriptions, 7 Games Leaving Amazon Luna, 1 Dec 2026"
+Trepang2,2026-12-21,"GameScriptions, 7 Games Leaving Amazon Luna, 1 Dec 2026"
+Valfaris,2026-12-03,"GameScriptions, 7 Games Leaving Amazon Luna, 1 Dec 2026"
+Shadow of the Tomb Raider,2026-12-03,"GameScriptions, 7 Games Leaving Amazon Luna, 1 Dec 2026"
+Fortnite OG,2026-12-05,"GameScriptions, 7 Games Leaving Amazon Luna, 1 Dec 2026"
