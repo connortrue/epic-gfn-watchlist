@@ -161,28 +161,43 @@ fetches, so a build is repeatable and a failed source still produces a page.
 The output is one static HTML file with inline CSS and no JavaScript, no login
 and no keys.
 
-What the page shows, top to bottom:
+What the page shows, top to bottom. The cut is structural: everything with a
+deadline first, then one compact block for everything that never expires.
 
 1. **What to play this week**, one sentence built from the play order.
-2. **Your play order**, from `data/my-list.txt`. One row per game: name,
-   service, when it leaves, how many days that is, and a flag when it is under
-a week. The top row is the one that runs out first.
-3. **Row counts** for every service, dates and unknowns.
-4. **One section per service**, every row with the same shape.
+2. **Your play order**, from `data/my-list.txt`, soonest first.
+3. **Also leaving**, every other game with a deadline, soonest first, with the
+   ones that already left at the end.
+4. **No end date**, every game that never expires, as one compact line per
+   service (name and count, then the titles). It is a list, not a card each.
 5. **Where these dates come from**, one line per source.
+
+A game with a deadline gets one line. That line holds the year, how many days
+are left and what it costs, for example:
+
+```
+Time on Frog Island · leaves 15 Dec 2026, 3 days left, included with Prime · Amazon Luna
+```
+
+A third-party date adds a small `third party · <source>` tag under that line,
+so a deadline sentence is never broken up. A game that already left reads
+`left 3 Dec 2026, 9 days ago`. A game that is not free yet reads
+`free from 18 Dec 2026, starts in 6 days`, never "leaves". There is no build
+timestamp on the page, and the page never says "unknown": a game with no end
+date is in the no-end list, and the reasons live in the sources table.
 
 ### Sources, and how much to trust each date
 
 | Service | Read from | The date is |
 |---|---|---|
 | Amazon Luna | the monthly Luna post on amazongamestudios.com, plus **two third-party sources** for leaving dates: `data/luna-leaving.csv` (hand-recorded) and the GameScriptions Luna Standard catalogue | **additions only** from Amazon: it states which games join Prime and never states when one leaves. Every Luna end date is therefore third-party, ranked lowest, and labelled with which third party said it |
-| Xbox Cloud | xbox.com/play/free-to-play, then Microsoft's displaycatalog for the titles | **no end date exists**: free-to-play games have none, so those rows are unknown by design |
+| Xbox Cloud | xbox.com/play/free-to-play, then Microsoft's displaycatalog for the titles | **no end date exists**: free-to-play games have none, so they sit in the no-end list by design |
 | PlayStation Plus | the PlayStation.Blog PS Plus feed | **published** by Sony: first day to last day of the monthly window |
 | Epic | Epic's `freeGamesPromotions` feed | **published** by Epic, per giveaway |
 | Steam | Steam store search, then each store page | **published** by Steam: "Free to keep when you get it before <date>" |
 
-The rule is the same everywhere: a date that no source states is shown as
-`unknown` with the reason, never filled in.
+The rule is the same everywhere: a date that no source states is left out, and
+the game moves to the no-end list, never given a guessed date.
 
 ### Luna leaving dates: two third parties, both labelled
 
@@ -207,12 +222,20 @@ shows a box naming each source and its date. The earlier date sets the play
 order, and the page says so: a game that leaves sooner is the one that can be
 missed.
 
-A game the tracker lists with no date keeps `unknown` and says so in its own
-words: `The GameScriptions tracker lists this game with no leaving date either.`
-That is how the 8 December arrivals read. The tracker cannot date them because
-it has no date for them, and the page never fills the gap with a guess. If the
-tracker later lists one of them as leaving, the date arrives on its own and the
-CSV needs no edit.
+A game the tracker lists with no date stays in the no-end list, and the data
+records why in its own words: `The GameScriptions tracker lists this game with
+no leaving date either.` That is how the 8 December arrivals read. The tracker
+cannot date them because it has no date for them, and the page never fills the
+gap with a guess. If the tracker later lists one of them as leaving, the date
+arrives on its own and the CSV needs no edit.
+
+### What is not a free game
+
+Two things are dropped before a row is built, because neither is a game to
+play: an Epic `Mystery Game` slot (a placeholder for a title Epic has not named)
+and any Steam free-to-keep **pack** (DLC, a costume, a starter pack). Steam is
+empty most weeks for that reason: the free-to-keep promotions that appear are
+usually packs, and the page says so in the sources table.
 
 ### Your list, and the order
 
@@ -235,10 +258,12 @@ needs a key today.
 python3 -m unittest -v test_freetracker
 ```
 
-56 offline tests: date and month parsing including the year rollover, the
-under-a-week boundary, the sort order, the week sentence, the Luna and
-PlayStation parsers, the Xbox edition collapse, the Steam search parser, and
-the page itself (days shown, unknown shown, escape, stale marker).
+66 offline tests: date and month parsing including the year rollover, the
+under-a-week boundary (six days, not seven), the sort order, the week sentence,
+the Luna and PlayStation parsers, the Xbox edition collapse, the Steam search
+parser, the placeholder and pack rules, and the page itself (one line per
+deadline with year, days and cost, the compact no-end block, no "unknown" and
+no timestamp, the not-yet-free wording, escape, stale marker).
 
 14 of them cover the third-party Luna path: the tracker parser (a dated card
 and an undated one), the edition join that stops one game becoming two, a

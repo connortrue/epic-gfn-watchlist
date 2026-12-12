@@ -69,6 +69,7 @@ SERVICES = [
         "key": "luna",
         "name": "Amazon Luna",
         "tier": "Prime",
+        "cost": "included with Prime",
         "url": "https://luna.amazon.com/browse?quick_search=included_with_prime",
         "source": "Amazon Game Studios monthly Luna post",
         "reliability": (
@@ -97,6 +98,7 @@ SERVICES = [
         "key": "xbox",
         "name": "Xbox Cloud",
         "tier": "Free to play",
+        "cost": "free to play",
         "url": XBOX_F2P_URL,
         "source": "xbox.com/play/free-to-play + Microsoft displaycatalog",
         "reliability": (
@@ -109,6 +111,7 @@ SERVICES = [
         "key": "psplus",
         "name": "PlayStation Plus",
         "tier": "Monthly",
+        "cost": "included with Plus",
         "url": "https://blog.playstation.com/category/ps-plus/",
         "source": "PlayStation.Blog PS Plus feed",
         "reliability": (
@@ -121,6 +124,7 @@ SERVICES = [
         "key": "epic",
         "name": "Epic",
         "tier": "Free to keep",
+        "cost": "free to keep",
         "url": "https://store.epicgames.com/en-US/free-games",
         "source": "Epic freeGamesPromotions feed",
         "reliability": "Published by Epic: each giveaway carries its own end.",
@@ -130,6 +134,7 @@ SERVICES = [
         "key": "steam",
         "name": "Steam",
         "tier": "Free to keep",
+        "cost": "free to keep",
         "url": "https://store.steampowered.com/search/?maxprice=free&specials=1",
         "source": "Steam store search + store page",
         "reliability": (
@@ -161,6 +166,7 @@ def _row(service_key, title, url, promise, joined=None, note=""):
         "service_key": service_key,
         "service": info["name"],
         "tier": info["tier"],
+        "cost": info.get("cost", ""),
         "title": title.strip(),
         "url": url,
         "joined": joined,
@@ -677,11 +683,26 @@ def fetch_psplus(on_date, force=False):
 
 # ------------------------------------------------------------------ Epic
 
+EPIC_PLACEHOLDER_RE = re.compile(r"^mystery game\b", re.I)
+
+
+def is_epic_placeholder(title):
+    """True for Epic's unnamed holiday slot, which is not a game title."""
+    return bool(EPIC_PLACEHOLDER_RE.search((title or "").strip()))
+
+
+def is_free_game(kind):
+    """True for a game. A DLC pack or a costume is not a free game to play."""
+    return (kind or "game").strip().lower() == "game"
+
+
 def fetch_epic(on_date, force=False):
     try:
         current, upcoming = epic_feed.parse_epic(
             epic_feed.fetch_json(epic_feed.EPIC_URL, timeout=30)
         )
+        current = [i for i in current if not is_epic_placeholder(i["title"])]
+        upcoming = [i for i in upcoming if not is_epic_placeholder(i["title"])]
         rows = []
         for item in current:
             rows.append(_row(
@@ -743,7 +764,7 @@ def fetch_steam(on_date, force=False):
     try:
         payload = _get_json(STEAM_SEARCH_URL)
         items = parse_steam_search(payload.get("results_html", ""))
-        rows, unknown_dates, no_sentence = [], 0, 0
+        rows, unknown_dates, no_sentence, not_a_game = [], 0, 0, 0
         for appid, title in items:
             try:
                 page = _get(STEAM_APP_URL.format(appid=appid))
@@ -775,19 +796,23 @@ def fetch_steam(on_date, force=False):
                     "but it could not be read this run.",
                     source="Steam store page",
                 )
-            kind = detail.get("type") or "game"
+            if not is_free_game(detail.get("type")):
+                # A pack, a costume or a soundtrack is not a game to play.
+                not_a_game += 1
+                continue
             rows.append(_row(
                 "steam", real_title,
                 f"https://store.steampowered.com/app/{appid}/",
                 promise, joined=None,
-                note=("Free to keep for a limited time." if kind == "game"
-                      else f"Free to keep, listed as {kind}."),
+                note="Free to keep for a limited time.",
             ))
         note = ("Only a free-to-keep promotion is listed; permanently free "
                 "games are not.")
         if no_sentence:
             note += (f" {no_sentence} discounted title(s) were just a discount, "
                      "not free to keep.")
+        if not_a_game:
+            note += f" {not_a_game} free pack(s) were not a game and were left out."
         if unknown_dates:
             note += f" {unknown_dates} end date(s) unknown this run."
         return _result("steam", rows, P.today(), on_date, note=note)

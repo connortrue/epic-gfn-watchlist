@@ -11,8 +11,8 @@ from freetracker import render, sources
 TODAY = dt.date(2026, 12, 12)
 
 
-def row(title, service="Luna", kind="day", until=None, month=None, url="",
-        origin="published", note="", label=""):
+def row(title, service="Amazon Luna", kind="day", until=None, month=None,
+        url="", origin="published", note="", label=""):
     if kind == "day":
         promise = P.day_promise(until, origin=origin, note=note, label=label)
     elif kind == "month":
@@ -20,8 +20,8 @@ def row(title, service="Luna", kind="day", until=None, month=None, url="",
     else:
         promise = P.unknown_promise(note or "no end date published")
     return {"title": title, "service": service, "service_key": "luna",
-            "tier": "Prime", "url": url, "joined": None, "note": "",
-            "promise": promise}
+            "tier": "Prime", "cost": "included with Prime", "url": url,
+            "joined": None, "note": "", "promise": promise}
 
 
 class TestParsing(unittest.TestCase):
@@ -69,11 +69,20 @@ class TestCounting(unittest.TestCase):
         self.assertIsNone(P.days_left(P.unknown_promise("x"), TODAY))
 
     def test_urgent_boundary(self):
-        self.assertTrue(P.is_urgent(P.day_promise("2026-12-19"), TODAY))
-        self.assertFalse(P.is_urgent(P.day_promise("2026-12-20"), TODAY))
+        # Six days is under a week; seven days is exactly a week, not under it.
+        self.assertTrue(P.is_urgent(P.day_promise("2026-12-18"), TODAY))
+        self.assertFalse(P.is_urgent(P.day_promise("2026-12-19"), TODAY))
         self.assertTrue(P.is_urgent(P.day_promise("2026-12-12"), TODAY))
         self.assertFalse(P.is_urgent(P.day_promise("2026-12-01"), TODAY))
         self.assertFalse(P.is_urgent(P.unknown_promise("x"), TODAY))
+
+    def test_days_phrase(self):
+        self.assertEqual(P.days_phrase(3), "3 days left")
+        self.assertEqual(P.days_phrase(1), "1 day left")
+        self.assertEqual(P.days_phrase(0), "last day")
+        self.assertEqual(P.days_phrase(7), "7 days left")
+        self.assertEqual(P.days_phrase(-9), "9 days ago")
+        self.assertEqual(P.days_phrase(None), "")
 
     def test_labels(self):
         self.assertEqual(P.leaves_label(P.day_promise("2026-12-15")), "15 Dec")
@@ -201,8 +210,8 @@ class TestLunaParsing(unittest.TestCase):
 
 def luna_row(title, promise):
     return {"title": title, "service": "Amazon Luna", "service_key": "luna",
-            "tier": "Prime", "url": "", "joined": None, "note": "",
-            "promise": promise}
+            "tier": "Prime", "cost": "included with Prime", "url": "",
+            "joined": None, "note": "", "promise": promise}
 
 
 class TestLunaTracker(unittest.TestCase):
@@ -285,6 +294,24 @@ class TestLunaTracker(unittest.TestCase):
         self.assertEqual(merged[0]["title"], "Some Game")
         self.assertEqual(merged[0]["url"], "https://gamescriptions.com/game/1")
         self.assertEqual(merged[0]["promise"]["label"], P.TRACKER_LABEL)
+
+
+class TestDataRules(unittest.TestCase):
+    def test_epic_placeholder_is_dropped(self):
+        self.assertTrue(sources.is_epic_placeholder("Mystery Game 2 - Holiday Sale 2026"))
+        self.assertTrue(sources.is_epic_placeholder("mystery game 1"))
+
+    def test_a_real_title_is_not_a_placeholder(self):
+        self.assertFalse(sources.is_epic_placeholder("Skull and Bones Deluxe Edition"))
+        self.assertFalse(sources.is_epic_placeholder("Mystery Dungeon"))
+        self.assertFalse(sources.is_epic_placeholder(""))
+
+    def test_a_pack_is_not_a_free_game(self):
+        self.assertFalse(sources.is_free_game("dlc"))
+        self.assertFalse(sources.is_free_game("bundle"))
+        self.assertFalse(sources.is_free_game("music"))
+        self.assertTrue(sources.is_free_game("game"))
+        self.assertTrue(sources.is_free_game(None))
 
 
 class TestOtherParsers(unittest.TestCase):
@@ -372,27 +399,68 @@ class TestRender(unittest.TestCase):
             "url": "https://luna.amazon.com/", "reliability": "additions only",
             "count": len(rows), "fetched": "2026-12-12", "last_good": "2026-12-12",
             "ok": True, "stale": False, "error": "", "note": "",
-            "tier": "Prime", "promise_counts": {"day": 1, "month": 0, "unknown": 1},
+            "tier": "Prime", "section": True, "third_party": False,
         }]
         return {"built": "2026-12-12T00:00:00+00:00", "date": "2026-12-12",
                 "sources": metas, "rows": rows}
 
-    def test_page_shows_days_and_unknown(self):
-        rows = [row("Dated", until="2026-12-15"), row("Undated", kind="unknown")]
-        page = render.render_page(self.data(rows), rows, TODAY, "Play Soon.", 2)
-        self.assertIn("15 Dec", page)
-        self.assertIn("3 days", page)
-        self.assertIn("unknown", page)
+    def test_deadline_line_carries_year_days_and_cost(self):
+        rows = [row("Dated", until="2026-12-15")]
+        page = render.render_page(self.data(rows), rows, TODAY, "Play Soon.", 1)
+        self.assertIn("leaves 15 Dec 2026", page)
+        self.assertIn("3 days left", page)
+        self.assertIn("included with Prime", page)
         self.assertIn("Play Soon.", page)
+
+    def test_page_never_says_unknown(self):
+        rows = [row("Dated", until="2026-12-15"), row("Undated", kind="unknown")]
+        page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        self.assertNotIn("unknown", page.lower())
+        self.assertIn("No end date", page)
+
+    def test_no_end_rows_are_one_compact_list_not_cards(self):
+        rows = [row(f"Free game {index:03d}", kind="unknown") for index in range(40)]
+        page = render.render_page(self.data(rows), [], TODAY, "x", 0)
+        self.assertEqual(page.count('<p class="compact">'), 1)
+        self.assertNotIn('<li class="row', page)
+        self.assertIn("Free game 000", page)
+
+    def test_build_timestamp_is_not_on_the_page(self):
+        rows = [row("Dated", until="2026-12-15")]
+        page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        self.assertNotIn("2026-12-12T", page)
+        self.assertIn("Checked 12 Dec 2026", page)
+
+    def test_a_game_that_has_not_started_does_not_leave(self):
+        upcoming = row("Next Week", until="2026-12-18")
+        upcoming["joined"] = "2026-12-18"
+        page = render.render_page(self.data([upcoming]), [upcoming], TODAY, "x", 1)
+        self.assertIn("free from 18 Dec 2026", page)
+        self.assertIn("starts in 6 days", page)
+        self.assertNotIn("leaves 18 Dec 2026", page)
+
+    def test_month_promise_says_so(self):
+        rows = [row("Later", kind="month", month="2027-01")]
+        page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        self.assertIn("leaves January 2027", page)
+        self.assertIn("a month promise", page)
 
     def test_under_a_week_is_flagged(self):
         rows = [row("Soon", until="2026-12-15")]
         page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
         self.assertIn("under a week", page)
 
-    def test_gone_row_is_flagged(self):
+    def test_seven_days_is_not_called_under_a_week(self):
+        rows = [row("A week", until="2026-12-19")]
+        page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        self.assertIn("7 days left", page)
+        self.assertNotIn("under a week", page)
+
+    def test_gone_row_says_left_and_how_long_ago(self):
         rows = [row("Gone", until="2026-12-01")]
         page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        self.assertIn("left 1 Dec 2026", page)
+        self.assertIn("11 days ago", page)
         self.assertIn("gone", page)
 
     def test_stale_source_is_shown(self):

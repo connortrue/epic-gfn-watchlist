@@ -259,9 +259,23 @@ def days_label(promise, on_date):
 
 
 def is_urgent(promise, on_date):
-    """True when a day promise ends within a week, today included."""
+    """True when a day promise ends in less than a week, today included.
+
+    Seven days is a week exactly, not under one, so the flag stops at six.
+    """
     days = days_left(promise, on_date)
-    return days is not None and 0 <= days <= WEEK_DAYS
+    return days is not None and 0 <= days < WEEK_DAYS
+
+
+def days_phrase(days):
+    """How long is left, in words: "3 days left", "last day", "9 days ago"."""
+    if days is None:
+        return ""
+    if days < 0:
+        return f"{abs(days)} day{'s' if abs(days) != 1 else ''} ago"
+    if days == 0:
+        return "last day"
+    return f"{days} day{'s' if days != 1 else ''} left"
 
 
 def spoken_days(promise, on_date):

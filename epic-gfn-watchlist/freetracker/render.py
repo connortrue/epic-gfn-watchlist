@@ -1,8 +1,13 @@
 """The page. One static HTML file, no JavaScript, readable at 390px.
 
-Layout is one column all the way down, so a 390px phone gets the same order as
-a desktop and nothing scrolls sideways. Each game is one row: name, service,
-when it leaves, how many days that is, and a flag when it is under a week.
+Two blocks, cut by the data and not by taste:
+
+  deadlines   every game with an end date, one true line each: the year, how
+              many days are left, and what it costs. Soonest first.
+  no end      every game that never expires, as one compact line per service,
+              because there is nothing to play before.
+
+No controls. The order of the page is the whole interface.
 """
 
 import html
@@ -33,19 +38,18 @@ body {
 }
 main { max-width: 46rem; margin: 0 auto; padding: 16px 14px 48px; }
 h1 { font-size: 1.55rem; line-height: 1.2; margin: 0 0 4px; }
-h2 { font-size: 1.15rem; margin: 0 0 2px; }
-h3 { font-size: 1rem; margin: 0 0 2px; }
+h2 { font-size: 1.12rem; margin: 0; }
 p { margin: 0 0 8px; }
 a { color: var(--accent); }
-.built, .hint, .note, .why { color: var(--muted); font-size: 0.86rem; }
-.built { margin-bottom: 18px; }
+.sum { color: var(--muted); font-size: 0.88rem; margin-bottom: 18px; }
+.hint { color: var(--muted); font-size: 0.86rem; }
 .week {
   background: var(--card);
   border: 1px solid var(--line);
   border-left: 4px solid var(--accent);
   border-radius: 10px;
   padding: 12px 14px;
-  margin-bottom: 20px;
+  margin-bottom: 22px;
 }
 .week p { margin: 4px 0 0; font-size: 1.02rem; }
 section { margin-bottom: 26px; }
@@ -58,53 +62,40 @@ section { margin-bottom: 26px; }
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px 12px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 .row.urgent { border-left: 4px solid var(--warn); }
-.row.gone { border-left: 4px solid var(--bad); opacity: 0.75; }
+.row.gone { border-left: 4px solid var(--bad); opacity: 0.8; }
 .row.ranked { border-left: 4px solid var(--accent); }
 .row.urgent.ranked { border-left: 4px solid var(--warn); }
-.row.ranked .row-top .badge:first-child {
-  background: #243244; color: var(--accent); font-weight: 700;
-  font-size: 0.85rem; min-width: 1.9em; text-align: center;
+.line { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.line .title { font-weight: 600; }
+.line .when { color: var(--ink); }
+.line .cost, .line .svc { color: var(--muted); }
+.rank {
+  display: inline-block; background: #243244; color: var(--accent);
+  font-weight: 700; font-size: 0.8rem; min-width: 1.6em; text-align: center;
+  border-radius: 6px; padding: 0 5px; margin-right: 4px;
   font-variant-numeric: tabular-nums;
 }
-.row-top { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
-.row .title { font-weight: 600; overflow-wrap: anywhere; }
-.badge {
-  font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em;
-  background: #222934; color: var(--muted); border-radius: 999px;
-  padding: 2px 8px; white-space: nowrap;
-}
-.row-bottom { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px;
-              font-size: 0.9rem; color: var(--muted); }
-.row-bottom .days { color: var(--ink); font-weight: 600; }
 .flag { color: var(--warn); font-weight: 700; }
 .flag.gone { color: var(--bad); }
 .src {
-  font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em;
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em;
   border: 1px solid var(--warn); color: var(--warn); border-radius: 999px;
-  padding: 1px 8px; white-space: nowrap;
+  padding: 1px 7px; white-space: nowrap;
 }
+.src-line { margin: 5px 0 0; }
 .disagree {
   margin-top: 6px; padding: 8px 10px; border-radius: 8px;
   background: var(--warn-bg); border: 1px solid #6b4a1d;
 }
 .disagree p { margin: 0 0 4px; font-size: 0.86rem; color: var(--ink); }
 .disagree ul { margin: 0; padding-left: 18px; font-size: 0.86rem; color: var(--ink); }
-.disagree li { margin-bottom: 2px; }
-.tp { color: var(--warn); }
-.row .note, .row .why { margin-top: 4px; }
-.counts {
-  display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 18px; padding: 0;
-  list-style: none;
-}
-.counts li {
-  background: var(--card); border: 1px solid var(--line); border-radius: 8px;
-  padding: 6px 10px; font-size: 0.84rem;
-}
-.counts b { display: block; font-size: 1.05rem; }
+.compact { font-size: 0.9rem; color: var(--muted); margin-bottom: 10px; }
+.compact b { color: var(--ink); }
 .missing { color: var(--muted); font-size: 0.9rem; margin: 0 0 8px; }
+.tp { color: var(--warn); }
 table { width: 100%; border-collapse: collapse; font-size: 0.86rem;
         table-layout: fixed; }
 th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line);
@@ -113,9 +104,6 @@ th { color: var(--muted); font-weight: 600; }
 .stale { color: var(--warn); }
 footer { color: var(--muted); font-size: 0.8rem; border-top: 1px solid var(--line);
          padding-top: 10px; }
-@media (min-width: 34rem) {
-  .row-bottom .days { margin-left: auto; }
-}
 @media (max-width: 34rem) {
   /* The sources table stacks on a phone: one block per source, labels kept
      inline, so nothing has to scroll sideways to be read. */
@@ -132,19 +120,64 @@ def _e(value):
     return html.escape(str(value if value is not None else ""), quote=True)
 
 
-def _flag(promise, on_date):
-    days = P.days_left(promise, on_date)
-    if days is None:
+def _long_date(iso):
+    """15 Dec 2026. The year is always there, so a date can never be read wrong."""
+    try:
+        date = P.dt.date.fromisoformat(iso)
+    except (ValueError, TypeError):
         return ""
-    if days < 0:
-        return '<span class="flag gone">gone</span>'
-    if days <= P.WEEK_DAYS:
-        label = "under a week" if days > 0 else "last day"
-        return f'<span class="flag">{label}</span>'
-    return ""
+    return f"{date.day} {P.SHORT_MONTHS[date.month]} {date.year}"
+
+
+def _long_month(month):
+    """January 2027."""
+    try:
+        year, number = month.split("-")
+        return f"{P.MONTH_LABELS[int(number)]} {year}"
+    except (ValueError, KeyError):
+        return ""
+
+
+def started(row, on_date):
+    """False for a game that is not free yet, so it cannot be said to leave."""
+    joined = row.get("joined")
+    if not joined:
+        return True
+    try:
+        return P.dt.date.fromisoformat(joined) <= on_date
+    except (ValueError, TypeError):
+        return True
+
+
+def deadline_text(row, on_date):
+    """One true line for a deadline: when, how long, and what it costs."""
+    promise = row.get("promise") or {}
+    days = P.days_left(promise, on_date)
+    bits = []
+    if promise.get("kind") == "month":
+        bits.append("leaves " + _long_month(promise.get("month", "")))
+        bits.append("a month promise")
+    elif promise.get("kind") == "day":
+        date = _long_date(promise.get("until", ""))
+        if not started(row, on_date):
+            bits.append(f"free from {date}")
+            bits.append(f"starts in {days} days" if days != 1 else "starts tomorrow")
+        elif days is not None and days < 0:
+            bits.append(f"left {date}")
+            bits.append(P.days_phrase(days))
+        else:
+            bits.append(f"leaves {date}")
+            bits.append(P.days_phrase(days))
+    else:
+        bits.append("no end date")
+    cost = row.get("cost") or row.get("tier")
+    if cost:
+        bits.append(cost)
+    return ", ".join(bits)
 
 
 def row_html(row, on_date, ranked=False, rank=None):
+    """One card, one line. The third-party label rides on that same line."""
     promise = row.get("promise") or {}
     days = P.days_left(promise, on_date)
     classes = ["row"]
@@ -154,44 +187,29 @@ def row_html(row, on_date, ranked=False, rank=None):
         classes.append("gone")
     elif P.is_urgent(promise, on_date):
         classes.append("urgent")
-    origin = promise.get("origin")
     title = _e(row["title"])
     if row.get("url"):
-        title = f'<a href="{_e(row["url"])}">{title}</a>'
-    rank_html = f'<span class="badge">{rank}</span>' if rank else ""
-    note = row.get("note") or ""
-    why = ""
-    if promise.get("kind") == "unknown":
-        why = promise.get("note") or ""
-    elif origin == "third-party":
-        why = promise.get("note") or "Third-party leaving date, not the service."
-    elif promise.get("note"):
-        why = promise.get("note")
-    tag = ""
-    if P.is_third_party(promise):
-        tag = (f'<span class="src">third party &middot; '
-               f'{_e(P.source_name(promise))}</span>')
+        title = f'<a class="title" href="{_e(row["url"])}">{title}</a>'
+    else:
+        title = f'<span class="title">{title}</span>'
+    lead = f'<span class="rank">{rank}</span> ' if rank else ""
     parts = [
         f'<li class="{" ".join(classes)}">',
-        '<div class="row-top">', rank_html,
-        f'<span class="title">{title}</span>',
-        f'<span class="badge">{_e(row.get("service"))}</span>',
-        "</div>",
-        '<div class="row-bottom">',
-        f'<span class="leaves">leaves {_e(P.leaves_label(promise))}</span>',
-        f'<span class="days">{_e(P.days_label(promise, on_date))}</span>',
-        tag,
-        _flag(promise, on_date),
-        "</div>",
+        f'<p class="line">{lead}{title} <span class="when">&middot; '
+        f'{_e(deadline_text(row, on_date))}</span>',
+        f' <span class="svc">&middot; {_e(row.get("service"))}</span>',
     ]
-    if note:
-        parts.append(f'<p class="note">{_e(note)}</p>')
-    if why:
-        parts.append(f'<p class="why">{_e(why)}</p>')
-    if promise.get("agreeing"):
-        names = ", ".join(promise["agreeing"])
+    if P.is_urgent(promise, on_date):
+        parts.append(' <span class="flag">under a week</span>')
+    elif days is not None and days < 0:
+        parts.append(' <span class="flag gone">gone</span>')
+    parts.append("</p>")
+    if P.is_third_party(promise):
+        # On its own small line, so a long label cannot split the deadline
+        # sentence or push the under-a-week flag onto a line of its own.
         parts.append(
-            f'<p class="why">Also confirmed by {_e(names)}, which gives the same date.</p>'
+            '<p class="src-line"><span class="src">third party &middot; '
+            f'{_e(P.source_name(promise))}</span></p>'
         )
     parts.append(_disagreement_html(promise))
     parts.append("</li>")
@@ -222,70 +240,56 @@ def _disagreement_html(promise):
     )
 
 
-def _counts_html(rows, metas, on_date):
-    items = []
-    for meta in metas:
-        if not meta.get("section", True):
-            continue
-        items.append(
-            f'<li><b>{meta["count"]}</b>{_e(meta["name"])}</li>'
-        )
-    dated = sum(1 for row in rows if row["promise"]["kind"] == "day")
-    unknown = sum(1 for row in rows if row["promise"]["kind"] == "unknown")
-    month = sum(1 for row in rows if row["promise"]["kind"] == "month")
-    items.append(f'<li><b>{len(rows)}</b>all rows</li>')
-    items.append(f'<li><b>{dated}</b>with a date</li>')
-    if month:
-        items.append(f'<li><b>{month}</b>month only</li>')
-    items.append(f'<li><b>{unknown}</b>unknown end</li>')
-    items.append(
-        f'<li><b>{sum(1 for row in rows if P.is_urgent(row["promise"], on_date))}'
-        "</b>under a week</li>"
-    )
-    return '<ul class="counts">' + "".join(items) + "</ul>"
-
-
-def _unknown_reasons(rows):
-    """Group the unknown rows by why they are unknown."""
-    reasons = {}
-    for row in rows:
-        if row["promise"]["kind"] != "unknown":
-            continue
-        reason = row["promise"].get("note") or "No end date published."
-        reasons.setdefault(reason, []).append(row["title"])
-    return reasons
-
-
-def _service_section(meta, rows, on_date):
-    parts = [
-        "<section>",
-        '<div class="head">',
-        f'<h2>{_e(meta["name"])}</h2>',
-        f'<span class="count">{meta["count"]} rows, {_e(meta["tier"]) if meta.get("tier") else ""}</span>',
-        "</div>",
+def _deadline_rows(rows, order, on_date):
+    """Dated rows, soonest first, with the ones already gone at the end."""
+    seen = {(row["service_key"], row["title"]) for row in order}
+    rest = [
+        row for row in rows
+        if row["promise"]["kind"] in ("day", "month")
+        and (row["service_key"], row["title"]) not in seen
     ]
-    if not rows:
-        reason = meta.get("error") or "the source returned no rows"
-        parts.append(f'<p class="missing">Nothing could be read this run: {_e(reason)}</p>')
-        parts.append("</section>")
-        return "".join(parts)
-    # A service list reads soonest-first like the play order, but a title that
-    # already left goes to the end: still visible, never in the way.
-    ordered = sorted(rows, key=lambda row: (
+    return sorted(rest, key=lambda row: (
         (P.days_left(row["promise"], on_date) or 0) < 0,
         P.order_key(row, on_date),
     ))
-    parts.append('<ul class="rows">')
-    parts.extend(row_html(row, on_date) for row in ordered)
-    parts.append("</ul>")
-    reasons = _unknown_reasons(rows)
-    if reasons:
-        bits = []
-        for reason, titles in reasons.items():
-            bits.append(f'{len(titles)} unknown: {_e(reason)}')
-        parts.append(f'<p class="missing">{" ".join(bits)}</p>')
-    if meta.get("note"):
-        parts.append(f'<p class="missing">{_e(meta["note"])}</p>')
+
+
+def _no_end_block(rows, service_order, on_date):
+    """Every game that never expires, one compact line per service."""
+    no_end = [row for row in rows
+              if row["promise"]["kind"] == "unknown"
+              and row.get("service_key") != "luna_tracker"]
+    if not no_end:
+        return ""
+    grouped = {}
+    for row in no_end:
+        grouped.setdefault(row["service"], []).append(row)
+    parts = [
+        '<section id="no-end">',
+        '<div class="head"><h2>No end date</h2>'
+        f'<span class="count">{len(no_end)} games</span></div>',
+        '<p class="hint">These never expire, so there is nothing to play '
+        "before a deadline. Listed for completeness.</p>",
+    ]
+    # A service with no meta still gets its line, so no row can be lost.
+    order = list(service_order) + [name for name in grouped
+                                   if name not in service_order]
+    for service in order:
+        items = grouped.get(service)
+        if not items:
+            continue
+        items = sorted(items, key=lambda row: row["title"].lower())
+        links = []
+        for row in items:
+            title = _e(row["title"])
+            if row.get("url"):
+                links.append(f'<a href="{_e(row["url"])}">{title}</a>')
+            else:
+                links.append(title)
+        parts.append(
+            f'<p class="compact"><b>{_e(service)}</b> ({len(items)}): '
+            + ", ".join(links) + "</p>"
+        )
     parts.append("</section>")
     return "".join(parts)
 
@@ -305,7 +309,7 @@ def _sources_table(metas):
             f'<td data-label="Service"><a href="{_e(meta.get("url"))}">{name}</a></td>'
             f'<td data-label="Source">{_e(meta.get("source"))}</td>'
             f'<td data-label="How reliable">{_e(meta.get("reliability"))}</td>'
-            f'<td data-label="This run">{state}</td>'
+            f"<td data-label=\"This run\">{state}</td>"
             "</tr>"
         )
     return (
@@ -319,6 +323,12 @@ def render_page(data, order, on_date, week_sentence, list_count=0):
     metas = data["sources"]
     sections = [meta for meta in metas if meta.get("section", True)]
     rows = data["rows"]
+    dated = [row for row in rows if row["promise"]["kind"] in ("day", "month")]
+    no_end = [row for row in rows if row["promise"]["kind"] == "unknown"]
+    leaving = _deadline_rows(rows, order, on_date)
+    service_order = [meta["name"] for meta in sections]
+    date_label = f"{on_date.day} {P.SHORT_MONTHS[on_date.month]} {on_date.year}"
+
     parts = [
         "<!doctype html>",
         '<html lang="en">',
@@ -326,13 +336,13 @@ def render_page(data, order, on_date, week_sentence, list_count=0):
         '<meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<meta name="color-scheme" content="dark">',
-        f"<title>Free game tracker, {on_date.isoformat()}</title>",
+        f"<title>Free game tracker, {_e(date_label)}</title>",
         f"<style>{STYLE}</style>",
         "</head>",
         "<body><main>",
         "<h1>Free game tracker</h1>",
-        f'<p class="built">Built {_e(data.get("built"))} for {_e(on_date.isoformat())}. '
-        f"{len(rows)} games across {len(sections)} services.</p>",
+        f'<p class="sum">{len(dated)} with a deadline, {len(no_end)} with no '
+        f"end date. Checked {_e(date_label)}.</p>",
     ]
     parts.append('<section class="week">')
     parts.append("<h2>What to play this week</h2>")
@@ -342,8 +352,7 @@ def render_page(data, order, on_date, week_sentence, list_count=0):
     parts.append('<div class="head"><h2>Your play order</h2>'
                  f'<span class="count">{len(order)} of {list_count} '
                  "games on your list</span></div>")
-    parts.append('<p class="hint">Top row first: it runs out soonest. '
-                 "Under a week is flagged.</p>")
+    parts.append('<p class="hint">Top row first: it runs out soonest.</p>')
     if order:
         parts.append('<ul class="rows">')
         for index, row in enumerate(order, 1):
@@ -353,18 +362,27 @@ def render_page(data, order, on_date, week_sentence, list_count=0):
         parts.append('<p class="missing">No game on your list is on a tracked '
                      "service this week. Add titles to data/my-list.txt.</p>")
     parts.append("</section>")
-    parts.append(_counts_html(rows, metas, on_date))
-    for meta in sections:
-        service_rows = [row for row in rows if row["service_key"] == meta["key"]]
-        parts.append(_service_section(meta, service_rows, on_date))
+    parts.append('<section id="leaving">')
+    parts.append('<div class="head"><h2>Also leaving</h2>'
+                 f'<span class="count">{len(leaving)} not on your list</span>'
+                 "</div>")
+    if leaving:
+        parts.append('<ul class="rows">')
+        parts.extend(row_html(row, on_date) for row in leaving)
+        parts.append("</ul>")
+    else:
+        parts.append('<p class="missing">Nothing else has a deadline this run.'
+                     "</p>")
+    parts.append("</section>")
+    parts.append(_no_end_block(rows, service_order, on_date))
     parts.append("<section><h2>Where these dates come from</h2>"
-                 '<p class="hint">One line per source. A date is only shown '
+                 '<p class="hint">One line per source. A date is shown only '
                  "when the source states it.</p>")
     parts.append(_sources_table(metas))
     parts.append("</section>")
     parts.append(
         '<footer><p>Built from public sources, no login and no keys. '
-        "A date that is not published is shown as unknown, never guessed. "
+        "A date that is not published is left out, never guessed. "
         "Claiming and playing are your own clicks.</p></footer>"
     )
     parts.append("</main></body></html>")
