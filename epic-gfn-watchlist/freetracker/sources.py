@@ -70,6 +70,7 @@ SERVICES = [
         "name": "Amazon Luna",
         "tier": "Prime",
         "cost": "included with Prime",
+        "ends": "leaves",
         "url": "https://luna.amazon.com/browse?quick_search=included_with_prime",
         "source": "Amazon Game Studios monthly Luna post",
         "reliability": (
@@ -112,6 +113,8 @@ SERVICES = [
         "name": "PlayStation Plus",
         "tier": "Monthly",
         "cost": "included with Plus",
+        "ends": "claim",
+        "retain": "stays while you subscribe",
         "url": "https://blog.playstation.com/category/ps-plus/",
         "source": "PlayStation.Blog PS Plus feed",
         "reliability": (
@@ -125,6 +128,8 @@ SERVICES = [
         "name": "Epic",
         "tier": "Free to keep",
         "cost": "free to keep",
+        "ends": "claim",
+        "retain": "yours once claimed",
         "url": "https://store.epicgames.com/en-US/free-games",
         "source": "Epic freeGamesPromotions feed",
         "reliability": "Published by Epic: each giveaway carries its own end.",
@@ -167,6 +172,8 @@ def _row(service_key, title, url, promise, joined=None, note=""):
         "service": info["name"],
         "tier": info["tier"],
         "cost": info.get("cost", ""),
+        "ends": info.get("ends", "leaves"),
+        "retain": info.get("retain", ""),
         "title": title.strip(),
         "url": url,
         "joined": joined,
@@ -533,6 +540,63 @@ def collapse_editions(entries):
     return [best[key] for key in sorted(best)]
 
 
+_XBOX_NOT_A_GAME = re.compile(
+    r"\b(demo|free trial|trial|friend[\u2019']s pass|starter pack|"
+    r"starter edition|bundle|expansion|free access|pilot[\u2019']s heart|"
+    r"shipment|jump-start)\b",
+    re.I,
+)
+_XBOX_PLATFORM = re.compile(r"\s+for\s+xbox\s+(?:one|series\s+x\|s|360)\s*$", re.I)
+# A game that Microsoft lists more than once under different names. The first
+# part is what the key must contain or start with; the second is the name the
+# page prints, so one game is one line.
+_XBOX_FAMILIES = (
+    ("fortnite", "Fortnite"),
+    ("dc universe online", "DC Universe Online"),
+    ("enlisted", "Enlisted"),
+)
+
+
+def xbox_family(title):
+    """(key, name to print) for a title that may be part of a game family."""
+    key = _XBOX_PLATFORM.sub("", title or "").strip().lower()
+    key = re.sub(r"[\u00ae\u2122]", "", key).strip()
+    for needle, name in _XBOX_FAMILIES:
+        if needle == "fortnite":
+            if needle in key:
+                return needle, name
+        elif key.startswith(needle):
+            return needle, name
+    return key, ""
+
+
+def clean_xbox_titles(entries):
+    """Games only, each game once: (kept, dropped, folded).
+
+    Microsoft's free-to-play page also lists demos, trials, friend's passes and
+    starter packs, and it lists a game again for each console. A demo is not a
+    game to play and two editions are not two games, so both go before a row is
+    built and before the page prints a count.
+    """
+    kept, dropped = [], []
+    for title, product_id in entries:
+        if _XBOX_NOT_A_GAME.search(title or ""):
+            dropped.append(title)
+            continue
+        kept.append((title, product_id))
+    out, index, folded = [], {}, 0
+    for title, product_id in kept:
+        key, family = xbox_family(title)
+        if key in index:
+            folded += 1
+            if family:
+                out[index[key]] = (family, out[index[key]][1])
+            continue
+        index[key] = len(out)
+        out.append((family or title, product_id))
+    return out, dropped, folded
+
+
 def parse_xbox_ids(page):
     """Store ids from every embedded product list on the free-to-play page.
 
@@ -574,7 +638,8 @@ def fetch_xbox(on_date, force=False):
         if not titles:
             raise ValueError("free-to-play titles did not resolve")
         rows, seen = [], set()
-        for title, product_id in collapse_editions(titles):
+        cleaned, dropped, folded = clean_xbox_titles(collapse_editions(titles))
+        for title, product_id in cleaned:
             if title.lower() in seen:
                 continue
             seen.add(title.lower())
@@ -589,6 +654,11 @@ def fetch_xbox(on_date, force=False):
                 note="",
             ))
         note = "Listed on Microsoft's free-to-play page."
+        if dropped:
+            note += (f" {len(dropped)} were demos, trials, passes or packs, "
+                     "not games, and were left out.")
+        if folded:
+            note += (f" {folded} were the same game twice and are shown once.")
         if failed:
             note += f" {failed} title batches did not resolve."
         return _result("xbox", rows, P.today(), on_date, note=note)

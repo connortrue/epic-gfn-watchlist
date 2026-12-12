@@ -12,16 +12,20 @@ TODAY = dt.date(2026, 12, 12)
 
 
 def row(title, service="Amazon Luna", kind="day", until=None, month=None,
-        url="", origin="published", note="", label=""):
+        url="", origin="published", note="", label="", source="",
+        service_key="luna", cost="included with Prime", ends="leaves",
+        retain=""):
     if kind == "day":
-        promise = P.day_promise(until, origin=origin, note=note, label=label)
+        promise = P.day_promise(until, origin=origin, note=note, label=label,
+                                source=source)
     elif kind == "month":
-        promise = P.month_promise(month, origin=origin, note=note, label=label)
+        promise = P.month_promise(month, origin=origin, note=note, label=label,
+                                  source=source)
     else:
         promise = P.unknown_promise(note or "no end date published")
-    return {"title": title, "service": service, "service_key": "luna",
-            "tier": "Prime", "cost": "included with Prime", "url": url,
-            "joined": None, "note": "", "promise": promise}
+    return {"title": title, "service": service, "service_key": service_key,
+            "tier": "Prime", "cost": cost, "url": url, "ends": ends,
+            "retain": retain, "joined": None, "note": "", "promise": promise}
 
 
 class TestParsing(unittest.TestCase):
@@ -313,6 +317,59 @@ class TestDataRules(unittest.TestCase):
         self.assertTrue(sources.is_free_game("game"))
         self.assertTrue(sources.is_free_game(None))
 
+    def test_a_demo_or_a_trial_is_not_a_game(self):
+        entries = [
+            ("HITMAN WOA Free Demo ft. Bawma", "A1"),
+            ("Pollito and Xiang Xiang: Adventure in the Forest Demo", "A2"),
+            ("FINAL FANTASY XIV Online - Free Trial", "A3"),
+            ("Little Nightmares III - Free Trial & Friend's Pass", "A4"),
+            ("LEGO® Voyagers Friend\u2019s Pass", "A5"),
+            ("007 First Light - Free Starter Pack", "A6"),
+            ("Train Sim World® 7: Free Starter Edition", "A7"),
+            ("Once Human \u2014 Ocean Expansion: Isles of Abyss Bundle", "A8"),
+            ("Tom Clancy's Rainbow Six® Siege - Free Access", "A9"),
+            ("War Robots: Frontiers - Pilot's Heart", "A10"),
+            ("World of Warships: Legends \u2013 Eastern Shipment", "A11"),
+            ("World of Warships: Legends \u2013 Jump-Start 9", "A12"),
+            ("Halo Infinite", "B1"),
+            ("Life is Strange 2 - Episode 1", "B2"),
+        ]
+        kept, dropped, _ = sources.clean_xbox_titles(entries)
+        titles = [title for title, _ in kept]
+        self.assertEqual(len(dropped), 12)
+        self.assertIn("Halo Infinite", titles)
+        self.assertIn("Life is Strange 2 - Episode 1", titles)
+        self.assertNotIn("HITMAN WOA Free Demo ft. Bawma", titles)
+
+    def test_one_game_listed_twice_becomes_one_line(self):
+        entries = [
+            ("Fortnite", "A1"),
+            ("Fortnite Battle Royale", "A2"),
+            ("Fortnite Festival", "A3"),
+            ("LEGO® Fortnite Brick Life", "A4"),
+            ("LEGO® Fortnite: Odyssey", "A5"),
+            ("DC Universe Online for Xbox One", "B1"),
+            ("DC Universe Online for Xbox Series X|S", "B2"),
+            ("Enlisted", "C1"),
+            ("Enlisted Xbox One", "C2"),
+            ("Genshin Impact", "D1"),
+        ]
+        kept, dropped, folded = sources.clean_xbox_titles(entries)
+        titles = sorted(title for title, _ in kept)
+        self.assertEqual(dropped, [])
+        self.assertEqual(len(kept), 4)
+        self.assertEqual(folded, 6)
+        self.assertIn("Fortnite", titles)
+        self.assertIn("DC Universe Online", titles)
+        self.assertIn("Enlisted", titles)
+        self.assertIn("Genshin Impact", titles)
+
+    def test_a_sequel_is_not_folded_into_its_predecessor(self):
+        entries = [("Path of Exile", "A1"), ("Path of Exile 2", "A2")]
+        kept, _, folded = sources.clean_xbox_titles(entries)
+        self.assertEqual(len(kept), 2)
+        self.assertEqual(folded, 0)
+
 
 class TestOtherParsers(unittest.TestCase):
     def test_xbox_editions_collapse(self):
@@ -463,6 +520,26 @@ class TestRender(unittest.TestCase):
         self.assertIn("11 days ago", page)
         self.assertIn("gone", page)
 
+    def test_a_source_with_no_rows_says_why(self):
+        data = self.data([row("A", until="2026-12-15")])
+        data["sources"].append({
+            "key": "steam", "name": "Steam", "source": "Steam store search",
+            "url": "https://store.steampowered.com/", "reliability": "published",
+            "count": 0, "fetched": "2026-12-12", "last_good": "2026-12-12",
+            "ok": True, "stale": False, "error": "",
+            "note": "3 free packs were not a game and were left out.",
+            "tier": "Free to keep", "section": True, "third_party": False,
+        })
+        page = render.render_page(data, [], TODAY, "x", 0)
+        self.assertIn("0 rows: 3 free packs were not a game and were left out.",
+                      page)
+
+    def test_summary_count_is_the_rows_on_the_page(self):
+        rows = [row("Dated", until="2026-12-15"),
+                row("Free one", kind="unknown"), row("Free two", kind="unknown")]
+        page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        self.assertIn("1 with a deadline, 2 with no end date", page)
+
     def test_stale_source_is_shown(self):
         data = self.data([row("A", until="2026-12-15")])
         data["sources"][0].update(stale=True, last_good="2026-12-05")
@@ -499,6 +576,72 @@ class TestRender(unittest.TestCase):
         self.assertIn("GameScriptions tracker says 22 Dec", page)
         self.assertIn("earlier date is used", page)
         self.assertIn("Both are shown", page)
+
+    # ------------------------------------------------ what actually ends
+
+    def test_epic_window_says_claim_by_not_leaves(self):
+        rows = [row("Skull and Bones", service="Epic", service_key="epic",
+                    ends="claim", retain="yours once claimed",
+                    cost="free to keep", until="2026-12-17")]
+        page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        self.assertIn("claim by 17 Dec 2026", page)
+        self.assertNotIn("leaves 17 Dec 2026", page)
+        self.assertIn("yours once claimed", page)
+
+    def test_plus_window_says_claim_by_and_stays(self):
+        rows = [row("Amnesia", service="PlayStation Plus",
+                    service_key="psplus", ends="claim",
+                    retain="stays while you subscribe",
+                    cost="included with Plus", until="2027-01-04")]
+        page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        self.assertIn("claim by 4 Jan 2027", page)
+        self.assertNotIn("leaves 4 Jan 2027", page)
+        self.assertIn("stays while you subscribe", page)
+
+    def test_luna_still_leaves(self):
+        rows = [row("Time on Frog Island", until="2026-12-15")]
+        page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        self.assertIn("leaves 15 Dec 2026", page)
+        self.assertNotIn("claim by", page)
+
+    def test_a_closed_claim_window_does_not_say_left(self):
+        rows = [row("Old Giveaway", service="Epic", service_key="epic",
+                    ends="claim", cost="free to keep", until="2026-12-01")]
+        page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        self.assertIn("claim closed 1 Dec 2026", page)
+        self.assertIn("11 days ago", page)
+        self.assertNotIn("left 1 Dec 2026", page)
+
+    # -------------------------------------------------- the fixed second line
+
+    def test_service_is_first_on_its_own_line_with_no_separator(self):
+        rows = [row("Sony", service="PlayStation Plus", service_key="psplus",
+                    ends="claim", until="2027-01-04")]
+        page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        self.assertIn('<p class="meta"><span class="svc">PlayStation Plus</span>',
+                      page)
+        # The service name never follows a separator at the end of a line.
+        self.assertNotIn("&middot; PlayStation Plus", page)
+        self.assertNotIn("&middot; Amazon Luna", page)
+
+    def test_flag_and_tag_sit_on_the_meta_line_and_cannot_split(self):
+        rows = [row("Handled", until="2026-12-15", origin="third-party",
+                    label=P.HAND_LABEL,
+                    source="GameScriptions, 7 Games Leaving Amazon Luna, 1 Dec 2026")]
+        page = render.render_page(self.data(rows), rows, TODAY, "x", 1)
+        meta = page.split('<p class="meta">', 1)[1].split("</p>", 1)[0]
+        self.assertIn('<span class="svc">Amazon Luna</span>', meta)
+        self.assertIn('<span class="flag">under a week</span>', meta)
+        self.assertIn('<span class="src">third party &middot; '
+                      "GameScriptions, 1 Dec 2026</span>", meta)
+        self.assertIn(".meta > span { white-space: nowrap; }", page)
+
+    def test_provenance_names_the_publisher_and_its_date(self):
+        promise = P.day_promise(
+            "2026-12-15", origin="third-party", label=P.HAND_LABEL,
+            source="GameScriptions, 7 Games Leaving Amazon Luna, 1 Dec 2026")
+        self.assertEqual(P.provenance(promise), "GameScriptions, 1 Dec 2026")
+        self.assertEqual(P.provenance({}), "")
 
     def test_title_is_escaped(self):
         rows = [row("Tom & Jerry <script>", until="2026-12-15")]

@@ -71,7 +71,14 @@ section { margin-bottom: 26px; }
 .line { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
 .line .title { font-weight: 600; }
 .line .when { color: var(--ink); }
-.line .cost, .line .svc { color: var(--muted); }
+.line .cost { color: var(--muted); }
+.meta {
+  display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline;
+  margin: 6px 0 0; font-size: 0.86rem;
+}
+.meta > span { white-space: nowrap; }
+.meta .svc { color: var(--muted); font-weight: 600; }
+.meta .retain { color: var(--muted); }
 .rank {
   display: inline-block; background: #243244; color: var(--accent);
   font-weight: 700; font-size: 0.8rem; min-width: 1.6em; text-align: center;
@@ -80,12 +87,7 @@ section { margin-bottom: 26px; }
 }
 .flag { color: var(--warn); font-weight: 700; }
 .flag.gone { color: var(--bad); }
-.src {
-  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em;
-  border: 1px solid var(--warn); color: var(--warn); border-radius: 999px;
-  padding: 1px 7px; white-space: nowrap;
-}
-.src-line { margin: 5px 0 0; }
+.src { color: var(--warn); font-size: 0.76rem; }
 .disagree {
   margin-top: 6px; padding: 8px 10px; border-radius: 8px;
   background: var(--warn-bg); border: 1px solid #6b4a1d;
@@ -154,8 +156,12 @@ def deadline_text(row, on_date):
     promise = row.get("promise") or {}
     days = P.days_left(promise, on_date)
     bits = []
+    # What ends is not always the game. Epic and Plus close the window to
+    # claim: a claimed copy stays, so "leaves" would be false there.
+    claim = row.get("ends") == "claim"
     if promise.get("kind") == "month":
-        bits.append("leaves " + _long_month(promise.get("month", "")))
+        bits.append(("claim by " if claim else "leaves ")
+                    + _long_month(promise.get("month", "")))
         bits.append("a month promise")
     elif promise.get("kind") == "day":
         date = _long_date(promise.get("until", ""))
@@ -163,10 +169,10 @@ def deadline_text(row, on_date):
             bits.append(f"free from {date}")
             bits.append(f"starts in {days} days" if days != 1 else "starts tomorrow")
         elif days is not None and days < 0:
-            bits.append(f"left {date}")
+            bits.append(("claim closed " if claim else "left ") + date)
             bits.append(P.days_phrase(days))
         else:
-            bits.append(f"leaves {date}")
+            bits.append(("claim by " if claim else "leaves ") + date)
             bits.append(P.days_phrase(days))
     else:
         bits.append("no end date")
@@ -176,8 +182,31 @@ def deadline_text(row, on_date):
     return ", ".join(bits)
 
 
+def _meta_html(row, on_date):
+    """The fixed second line: the service first, then the labels.
+
+    No separator follows the service name, and every label is one unbroken
+    unit, so nothing splits a name from its dot or a flag between its words.
+    """
+    promise = row.get("promise") or {}
+    days = P.days_left(promise, on_date)
+    items = [f'<span class="svc">{_e(row.get("service"))}</span>']
+    if P.is_urgent(promise, on_date):
+        items.append('<span class="flag">under a week</span>')
+    elif days is not None and days < 0:
+        items.append('<span class="flag gone">gone</span>')
+    if row.get("retain"):
+        items.append(f'<span class="retain">{_e(row["retain"])}</span>')
+    if P.is_third_party(promise):
+        items.append(
+            f'<span class="src">third party &middot; '
+            f'{_e(P.provenance(promise))}</span>'
+        )
+    return '<p class="meta">' + " ".join(items) + "</p>"
+
+
 def row_html(row, on_date, ranked=False, rank=None):
-    """One card, one line. The third-party label rides on that same line."""
+    """One card: a deadline sentence, then one fixed line of labels."""
     promise = row.get("promise") or {}
     days = P.days_left(promise, on_date)
     classes = ["row"]
@@ -196,21 +225,9 @@ def row_html(row, on_date, ranked=False, rank=None):
     parts = [
         f'<li class="{" ".join(classes)}">',
         f'<p class="line">{lead}{title} <span class="when">&middot; '
-        f'{_e(deadline_text(row, on_date))}</span>',
-        f' <span class="svc">&middot; {_e(row.get("service"))}</span>',
+        f'{_e(deadline_text(row, on_date))}</span></p>',
+        _meta_html(row, on_date),
     ]
-    if P.is_urgent(promise, on_date):
-        parts.append(' <span class="flag">under a week</span>')
-    elif days is not None and days < 0:
-        parts.append(' <span class="flag gone">gone</span>')
-    parts.append("</p>")
-    if P.is_third_party(promise):
-        # On its own small line, so a long label cannot split the deadline
-        # sentence or push the under-a-week flag onto a line of its own.
-        parts.append(
-            '<p class="src-line"><span class="src">third party &middot; '
-            f'{_e(P.source_name(promise))}</span></p>'
-        )
     parts.append(_disagreement_html(promise))
     parts.append("</li>")
     return "".join(parts)
@@ -301,6 +318,10 @@ def _sources_table(metas):
         if meta.get("stale"):
             last = meta.get("last_good") or "an earlier run"
             state = f'<span class="stale">stale, last good {_e(last)}</span>'
+        elif not meta.get("count") and meta.get("note"):
+            # A source with nothing behind it says why, so an empty row is not
+            # read as a failed read.
+            state = f"0 rows: {_e(meta['note'])}"
         name = _e(meta["name"])
         if meta.get("third_party"):
             name = f'<span class="tp">third party</span><br>{name}'

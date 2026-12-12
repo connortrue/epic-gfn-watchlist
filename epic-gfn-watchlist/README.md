@@ -172,16 +172,25 @@ deadline first, then one compact block for everything that never expires.
    service (name and count, then the titles). It is a list, not a card each.
 5. **Where these dates come from**, one line per source.
 
-A game with a deadline gets one line. That line holds the year, how many days
-are left and what it costs, for example:
+A game with a deadline gets a sentence, then one line of labels under it. The
+sentence holds the year, how many days are left and what it costs:
 
 ```
-Time on Frog Island · leaves 15 Dec 2026, 3 days left, included with Prime · Amazon Luna
+Time on Frog Island · leaves 15 Dec 2026, 3 days left, included with Prime
+Amazon Luna   under a week   third party · GameScriptions, 1 Dec 2026
 ```
 
-A third-party date adds a small `third party · <source>` tag under that line,
-so a deadline sentence is never broken up. A game that already left reads
-`left 3 Dec 2026, 9 days ago`. A game that is not free yet reads
+**What ends is not always the game.** Luna removes a game from its catalogue, so
+it `leaves`. Epic and PlayStation Plus only close the window to claim a game,
+and a copy already claimed stays, so those rows read `claim by 4 Jan 2027` and
+the label line says `yours once claimed` or `stays while you subscribe`. A claim
+window that has closed reads `claim closed 1 Dec 2026`, never `left`.
+
+The label line is fixed. The service name comes first, with no separator after
+it, and every label is one unbroken unit: the publisher and date of a
+third-party source, and the under-a-week flag. A long label moves to the next
+row as a whole, so a line never ends with a separator and a flag never splits
+between its words. A game that is not free yet reads
 `free from 18 Dec 2026, starts in 6 days`, never "leaves". There is no build
 timestamp on the page, and the page never says "unknown": a game with no end
 date is in the no-end list, and the reasons live in the sources table.
@@ -231,9 +240,19 @@ arrives on its own and the CSV needs no edit.
 
 ### What is not a free game
 
-Two things are dropped before a row is built, because neither is a game to
-play: an Epic `Mystery Game` slot (a placeholder for a title Epic has not named)
-and any Steam free-to-keep **pack** (DLC, a costume, a starter pack). Steam is
+These are dropped before a row is built, because none is a game to play:
+
+- an Epic `Mystery Game` slot, a placeholder for a title Epic has not named;
+- any Steam free-to-keep **pack** (DLC, a costume, a starter pack);
+- an Xbox demo, free trial, friend's pass, starter pack or edition, bundle,
+  expansion, free access item or add-on pack;
+- a second Xbox entry for the same game (a console edition each), and the
+  Fortnite, DC Universe Online and Enlisted families, which Microsoft lists
+  more than once.
+
+The count in the no-end block is printed after this cleaning, so it counts
+games, not catalogue entries. The Xbox source line records how many were left
+out and how many were the same game twice. Steam is
 empty most weeks for that reason: the free-to-keep promotions that appear are
 usually packs, and the page says so in the sources table.
 
@@ -258,12 +277,17 @@ needs a key today.
 python3 -m unittest -v test_freetracker
 ```
 
-66 offline tests: date and month parsing including the year rollover, the
+78 offline tests: date and month parsing including the year rollover, the
 under-a-week boundary (six days, not seven), the sort order, the week sentence,
 the Luna and PlayStation parsers, the Xbox edition collapse, the Steam search
-parser, the placeholder and pack rules, and the page itself (one line per
-deadline with year, days and cost, the compact no-end block, no "unknown" and
-no timestamp, the not-yet-free wording, escape, stale marker).
+parser, the placeholder and pack rules, the cleaning of the Xbox list (a demo,
+a trial, a pass, a pack and a bundle are not games; one game listed twice is one
+line; a sequel is not folded), and the page itself: one sentence per deadline
+with year, days and cost, the fixed label line (service first, no separator,
+nowrap labels, publisher and date of a third-party source), `claim by` for Epic
+and Plus with the clause that a claimed copy stays, `leaves` for Luna only, the
+compact no-end block, no "unknown" and no timestamp, the not-yet-free wording,
+a source with no rows saying why, escape, stale marker).
 
 14 of them cover the third-party Luna path: the tracker parser (a dated card
 and an undated one), the edition join that stops one game becoming two, a

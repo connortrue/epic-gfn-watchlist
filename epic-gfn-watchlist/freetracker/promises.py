@@ -225,6 +225,24 @@ def month_days_left(promise, on_date):
     return (first - on_date).days
 
 
+_PROVENANCE_DATE = re.compile(
+    r"\b(\d{1,2}\s+[A-Z][a-z]{2,8}\s+\d{4}|[A-Z][a-z]+\s+\d{1,2},\s*\d{4})\b")
+
+
+def provenance(promise):
+    """Who stated a third-party date, and when: "GameScriptions, 1 Dec 2026".
+
+    The recorded source names the article and the day it was written, so the
+    page can show both and a reader can see how old a third-party date is.
+    """
+    raw = ((promise or {}).get("source") or "").strip()
+    if not raw:
+        return source_name(promise)
+    found = _PROVENANCE_DATE.search(raw)
+    name = raw.split(",")[0].strip() if "," in raw else raw.split()[0]
+    return f"{name}, {found.group(1)}" if found else name
+
+
 def leaves_label(promise):
     """Short text for when a game runs out: "15 Dec", "January 2027", "unknown"."""
     if not promise:
