@@ -249,7 +249,9 @@ def load_blacknut(force=False):
         try:
             batch = set(extract_clouddosage_slugs(fetch(url, timeout=30)))
         except urllib.error.HTTPError as exc:
-            if offset and exc.code == 404:
+            # Past the last page the site answers 400 (it used to answer 404).
+            # A failure on the first page is still a real failure.
+            if offset and exc.code in (400, 404):
                 break
             raise
         if not batch:

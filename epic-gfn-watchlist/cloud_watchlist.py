@@ -177,7 +177,8 @@ def collect(have=DEFAULT_HAVE, services=ALL_SERVICES, force=False,
             evaluated = {
                 "verdict": "NOT CHECKED", "why": "GFN was not selected",
                 "owned": bool(
-                    set(epic.variants(item["title"])) & owned_by_store[store]
+                    set(epic.variants(item["title"]))
+                    & (owned_by_store[store] or set())
                 ),
                 "stores": [], "tier": "-", "verified": "-",
             }
@@ -185,7 +186,8 @@ def collect(have=DEFAULT_HAVE, services=ALL_SERVICES, force=False,
             evaluated = {
                 "verdict": "UNKNOWN", "why": "GFN catalog unavailable",
                 "owned": bool(
-                    set(epic.variants(item["title"])) & owned_by_store[store]
+                    set(epic.variants(item["title"]))
+                    & (owned_by_store[store] or set())
                 ),
                 "stores": [], "tier": "?", "verified": "?",
             }
@@ -204,8 +206,11 @@ def collect(have=DEFAULT_HAVE, services=ALL_SERVICES, force=False,
             )
         if "cloudpc" in selected:
             results["cloudpc"] = clouds.cloudpc_result(store)
+        # owned_by_store values are None when no library was loaded, which
+        # is not the same as owning nothing (see watchlist.load_owned).
         owned_elsewhere = any(
-            set(epic.variants(item["title"])) & titles
+            bool(titles)
+            and bool(set(epic.variants(item["title"])) & titles)
             for other, titles in owned_by_store.items() if other != store
         )
         bucket = clouds.bucket_for(
