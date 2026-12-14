@@ -16,7 +16,15 @@ Each file names the file and line, the change, and the owner. Ready for Cass.
 | 9 | qwen tests | `qwen-tests.md` | no screen of its own |
 | 10 | Gameboy project | `gameboy.md` | no screen of its own; shares two others |
 
-Count: 26 findings across the six projects that have a screen (5 + 4 + 5 + 4 + 3 + 5), and four one-line answers for the projects that do not.
+Count: 27 findings across the six projects that have a screen (7 + 4 + 5 + 4 + 3 + 5), one of them withdrawn, and four one-line answers for the projects that do not.
+
+## Holds
+
+All ten passes are held. Nothing is drafted and nothing is sent.
+
+- The scope and validation check is Cass's, in the order Connor set, and nothing goes to her from here.
+- The Cass lane is not reachable from a chat tonight, so the passes sit in the repo until that route works.
+- Wreckyard is written for 0.6.7, the shape Connor is installing tonight: rows in the band from y 224 to y 396, the purchase line as the last row inside the plate, and BUY and CLOSE on the plate's bottom edge. One question is open inside it, W-03, and it is Connor's to answer.
 
 The three faults Connor asked for loudest:
 - text a person cannot read at phone width: P-01, W-04, T-01, T-04, S-02
