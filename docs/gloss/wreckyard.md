@@ -11,20 +11,20 @@ Would a person reading this cold do the right thing without asking? **Yes for th
 
 ## Findings
 
-### W-01 The rows are 20 px tall and must fill the band (kept, rewritten)
+### W-01 The rows get the full band height (kept, rewritten)
 - File and line: `wreckyard/src/touch.gd:29-35` (`SHOP_ITEM_POINTS` y 98/118/138 and `SHOP_ROW_RECTS` y 88/108/128, each 430x20) against the band at y 224 to 396.
-- The change I would make: reflow the rows into the band and make each row as tall as the band allows, 430 wide. The 20 px height and the top-of-screen position are both gone with 0.6.7; only the height is still a fault.
+- The change I would make: reflow the rows into the band at 430 wide and let each row take the band's full height. 44 px is the floor for one row. Four lines in 172 px is 43 px each, so either the band grows 4 px or the purchase line takes the plate's lower edge outside the row column. Wreck sets one, and the 44 px floor holds.
 - Owner: Wreck. Connor already agreed the band.
 
 ### W-02 The plate no longer covers the hull and the hit line (withdrawn)
 - Was: `wreckyard/src/main.gd:262-266` (plate from y 40) drew over `main.gd:203-208` (`HULL n`, y 42) and `main.gd:355-360` (`HIT -n`, y 66).
 - With the plate at y 224 to 396 there is no overlap, so this finding is withdrawn. It is kept here so the line count matches the last pass.
 
-### W-03 The four rows and the two buttons do not fit in 172 px at a thumb size (kept, sharpened — this is the loudest one now)
-- File and line: `wreckyard/src/touch.gd:29-35` (rows) and `wreckyard/src/touch.gd:36-37` (`SHOP_BUY_POINT`, `SHOP_CLOSE_POINT`, radius 27 at `touch.gd:26`). The band is 172 px (`main.gd:262-266`, plate y 224 to 396).
-- The arithmetic: four rows at the 44 px a thumb needs is 176 px, before a button. Two buttons of radius 27 need 54 px of their own. So the band cannot hold four rows plus two buttons at a usable size.
-- The change I would make, two options, and Connor picks one: (a) four rows inside the band at 43 px each and the two buttons under the band at y 424, clear of the plate; or (b) three item rows and the purchase line inside the band at 44 px, and BUY and CLOSE on the plate's bottom edge, so the buttons and the last row share the band's lowest 54 px. Either keeps his rule that the words and the buttons never land on each other. (a) is the one a thumb likes better, because the buttons then sit lower.
-- Owner: Connor picks (a) or (b) before 0.6.7 is installed tonight. Wreck builds it. This is the one finding that changes what he sees tonight.
+### W-03 The buttons go under the band, at y 424 (decided)
+- File and line: `wreckyard/src/touch.gd:36-37` (`SHOP_BUY_POINT`, `SHOP_CLOSE_POINT`) and `touch.gd:26` (radius 27). The band is y 224 to 396 (`main.gd:262-266`).
+- The change, decided: BUY at (392, 424) and CLOSE at (496, 424), under the band, not inside the plate. The reason in one line: if the buttons share the plate's lowest 54 px a thumb aiming at BUY lands on a row that buys something else, and those two actions cost coins and cannot be undone; under the band a miss hits empty space.
+- One thing Wreck must fix in the same build: at y 424 the CLOSE circle (496, 424, radius 27) overlaps the FIRE circle (`touch.gd:18`, 546, 382, radius 46) by about 8 px, and FIRE is still drawn and still pressable while the shop is open (`touch.gd:110-125`). Move CLOSE to x 470, or the pair to y 432, so the two circles do not share a point.
+- Owner: Wreck builds it. The decision is Connor's and it is made.
 
 ### W-04 The purchase line will look like a fourth item row (new)
 - File and line: `wreckyard/src/main.gd:969-973` (`_refresh_shop` appends the purchase or refusal line as a row in the same column as the three items).
