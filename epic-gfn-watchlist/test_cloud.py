@@ -335,9 +335,81 @@ class TestBuckets(unittest.TestCase):
 
 
 
+class TestBlacknutPagination(unittest.TestCase):
+    """An out-of-range offset now answers 400, not 404, and ends the list."""
+
+    @staticmethod
+    def fake_pages(end_offset, per_page=60):
+        import urllib.error
+
+        def fetch(url, timeout=30):
+            offset = int(url.rsplit("offset=", 1)[1])
+            if offset >= end_offset:
+                raise urllib.error.HTTPError(url, 400, "Bad Request", None, None)
+            return "".join(
+                f'<a href="https://clouddosage.com/games/g-{offset + i}/">x</a>'
+                for i in range(per_page)
+            )
+        return fetch
+
+    def test_out_of_range_400_ends_the_list(self):
+        with mock.patch.object(clouds, "fetch", self.fake_pages(540)), \
+             mock.patch.object(clouds.time, "sleep"), \
+             mock.patch.object(clouds, "_save_cached"):
+            slugs, meta = clouds.load_blacknut(force=True)
+        self.assertEqual(len(slugs), 540)
+        self.assertIsNone(meta["error"])
+
+    def test_first_page_400_is_still_an_error(self):
+        import urllib.error
+        with mock.patch.object(clouds, "fetch", self.fake_pages(0)), \
+             mock.patch.object(clouds.time, "sleep"), \
+             mock.patch.object(clouds, "_save_cached"):
+            with self.assertRaises(urllib.error.HTTPError):
+                clouds.load_blacknut(force=True)
+
+
 class TestEmptySelection(unittest.TestCase):
     def test_no_services_selected_loads_nothing(self):
         self.assertEqual(clouds.load_all(services=[]), {})
+
+
+class TestNoOwnedLibrary(unittest.TestCase):
+    """No library loaded means None, and that must not break the run."""
+
+    ITEM = {"title": "Skull and Bones Deluxe Edition", "until": "2026-12-17",
+            "epic_slug": "skull-and-bones--deluxe-edition"}
+
+    def collect(self, services=cloud_watchlist.ALL_SERVICES):
+        with mock.patch.object(cloud_watchlist.epic, "fetch_json",
+                               return_value={}), \
+             mock.patch.object(cloud_watchlist.epic, "parse_epic",
+                               return_value=([self.ITEM], [])), \
+             mock.patch.object(cloud_watchlist.epic, "load_catalog",
+                               return_value=set()), \
+             mock.patch.object(cloud_watchlist.core, "load_ownership",
+                               return_value=({"Epic": None, "GOG": None}, 0)), \
+             mock.patch.object(cloud_watchlist.epic_deals, "load_deals",
+                               return_value=[]), \
+             mock.patch.object(cloud_watchlist.gog, "load_free",
+                               return_value=[]), \
+             mock.patch.object(cloud_watchlist.clouds, "load_all",
+                               return_value={}):
+            return cloud_watchlist.collect(services=services)
+
+    def test_default_run_without_owned_library(self):
+        rows, failures, meta, count = self.collect()
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0]["owned"])
+        self.assertFalse(rows[0]["owned_elsewhere"])
+        self.assertEqual(count, 0)
+
+    def test_run_without_gfn_selected(self):
+        # This branch builds the owned flag itself, so it needs the guard too.
+        rows, failures, meta, count = self.collect(services=("luna",))
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0]["owned"])
+        self.assertFalse(rows[0]["owned_elsewhere"])
 
 
 class TestUpcoming(unittest.TestCase):
