@@ -369,6 +369,53 @@ class TestBlacknutPagination(unittest.TestCase):
                 clouds.load_blacknut(force=True)
 
 
+class TestCloudbasePagination(unittest.TestCase):
+    """cloudbase.gg can list one game more than once across pages."""
+
+    @staticmethod
+    def fake_pages(pages):
+        import urllib.error
+
+        def fetch(url, timeout=30):
+            if url.endswith("/boosteroid-games/"):
+                page = 1
+            else:
+                page = int(url.rsplit("/page/", 1)[1].strip("/"))
+            if page not in pages:
+                raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+            return "".join(
+                '<a href="https://cloudbase.gg/g/x/">'
+                f'<div class="kt-adv-heading x">{title}</div></a>'
+                '<div class="game-loop-badge"></div>'
+                for title in pages[page]
+            )
+        return fetch
+
+    def test_repeated_tail_page_is_not_an_error(self):
+        # Seen live: the last page lists titles already seen on an earlier
+        # page. That is a duplicate tail, not stuck pagination.
+        first = ["Game %d" % i for i in range(60)]
+        pages = {1: first, 2: ["Game 0", "Game 1"]}
+        with mock.patch.object(clouds, "fetch", self.fake_pages(pages)), \
+             mock.patch.object(clouds.time, "sleep"):
+            slugs = clouds.load_cloudbase_list(
+                "https://cloudbase.gg/boosteroid-games/", 50
+            )
+        self.assertEqual(len(slugs), 60)
+
+    def test_identical_page_is_still_stuck(self):
+        # A page that repeats the previous page exactly means the site is
+        # ignoring the page number and the scan must not trust the list.
+        first = ["Game %d" % i for i in range(60)]
+        pages = {1: first, 2: first}
+        with mock.patch.object(clouds, "fetch", self.fake_pages(pages)), \
+             mock.patch.object(clouds.time, "sleep"):
+            with self.assertRaises(ValueError):
+                clouds.load_cloudbase_list(
+                    "https://cloudbase.gg/boosteroid-games/", 50
+                )
+
+
 class TestEmptySelection(unittest.TestCase):
     def test_no_services_selected_loads_nothing(self):
         self.assertEqual(clouds.load_all(services=[]), {})

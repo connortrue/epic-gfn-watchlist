@@ -154,7 +154,7 @@ python3 -m unittest -v test_toolkit
 python3 -m unittest -v test_cloud
 ```
 
-91 offline tests in total (48 in `test_toolkit`, 43 in `test_cloud`), stdlib
+93 offline tests in total (48 in `test_toolkit`, 45 in `test_cloud`), stdlib
 `unittest` only — no network, no fixture files, runs in under a second. The
 toolkit tests cover the three places a manual run cannot reach:
 
