@@ -187,6 +187,7 @@ def _meta(source, slugs, error=None):
 
 def load_cloudbase_list(base_url, min_expected):
     slugs = set()
+    previous = set()
     for page in range(1, 101):
         url = base_url if page == 1 else f"{base_url}page/{page}/"
         try:
@@ -198,9 +199,14 @@ def load_cloudbase_list(base_url, min_expected):
         if not titles:
             break
         batch = {slugify(title) for title in titles} - {""}
-        if not batch - slugs:
+        # cloudbase.gg lists some games more than once across pages (seen
+        # live: 1832 cards, 1800 unique titles, with the last page repeating
+        # earlier titles). A page identical to the previous one still means
+        # the site is ignoring the page number, so that stays an error.
+        if batch and batch == previous:
             raise ValueError("CloudBase pagination repeated a page")
         slugs.update(batch)
+        previous = batch
         time.sleep(PAGE_DELAY)
     else:
         raise ValueError("CloudBase pagination limit reached")
