@@ -1,3 +1,6 @@
+The code in this repository is licensed under the MIT License. See LICENSE.
+The text of README.md and SURVEY.md is licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), not the MIT License.
+
 # Epic freebie → cloud gaming watchlist
 
 Every Thursday Epic gives away one or two games. Most of them are useless on
