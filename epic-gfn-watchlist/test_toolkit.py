@@ -138,6 +138,87 @@ class StoreParsing(unittest.TestCase):
         self.assertEqual(detail["stores"], [])
 
 
+# The live gfndb.info page as of 14 Dec 2026: the status is a sentence and
+# every store row ends with "Open store ↗" on one line, often several stores.
+GFN_LIVE_PAGE = """\
+SKULL AND BONES™ on GeForce NOW | GFNDB
+GFNDB Overview Games Library
+/
+GeForce NOW ↗
+Games/SKULL AND BONES™
+SKULL AND BONES™
+Ubisoft · Ubisoft Dusseldorf
+Available Ready to Play Free tier ActionAdventure
+Enter the perilous world of Skull and Bones.
+Available on GeForce NOW
+Play type
+Ready to Play — no install needed
+Membership
+Free tier
+Last verified
+12 Dec 2026
+Available on
+Steam · Ubisoft Open store ↗ Ubisoft · Ubisoft Open store ↗
+Details
+"""
+
+GFN_LIVE_UNAVAILABLE = """\
+Old Game on GeForce NOW | GFNDB
+Games/Old Game
+Old Game
+Unavailable on GeForce NOW
+Membership
+Premium required
+"""
+
+
+class GfnPageLayout(unittest.TestCase):
+    """The live gfndb.info layout must parse, not fall back to UNKNOWN."""
+
+    def test_live_page_status_and_stores(self):
+        detail = epic.parse_game_detail(GFN_LIVE_PAGE)
+        self.assertEqual(detail["status"], "Available")
+        # Two store rows on one line, both ending with "Open store ↗".
+        self.assertEqual(detail["stores"], ["Steam", "Ubisoft"])
+        self.assertEqual(detail["tier"], "Free tier")
+        self.assertEqual(detail["verified"], "12 Dec 2026")
+
+    def test_live_unavailable_page(self):
+        detail = epic.parse_game_detail(GFN_LIVE_UNAVAILABLE)
+        self.assertEqual(detail["status"], "Unavailable")
+        self.assertEqual(detail["tier"], "Premium required")
+
+    def test_old_layout_still_parses(self):
+        detail = epic.parse_game_detail(GFN_STEAM_ONLY)
+        self.assertEqual(detail["status"], "Available")
+        self.assertEqual(detail["stores"], ["Steam"])
+
+
+class ProductLinks(unittest.TestCase):
+    """A claim link must be usable, never guessed from an empty slug."""
+
+    def test_plain_slug_gives_product_page(self):
+        url = epic.product_url({"title": "Skull and Bones Deluxe Edition",
+                                "epic_slug": "skull-and-bones--deluxe-edition"})
+        self.assertEqual(
+            url,
+            "https://store.epicgames.com/en-US/p/skull-and-bones--deluxe-edition",
+        )
+
+    def test_placeholder_bracket_slug_falls_back_to_search(self):
+        # Epic returns productSlug "[]" for unrevealed holiday giveaways.
+        url = epic.product_url({"title": "Mystery Game 2 - Holiday Sale 2026",
+                                "epic_slug": "[]"})
+        self.assertIn("/browse?", url)
+        self.assertNotIn("/p/", url)
+        self.assertIn("Mystery+Game+2", url)
+
+    def test_bare_hash_slug_falls_back_to_search(self):
+        url = epic.product_url({"title": "Sorry We're Closed",
+                                "epic_slug": "0123456789abcdef0123456789abcdef"})
+        self.assertIn("/browse?", url)
+
+
 class VerdictWording(unittest.TestCase):
     """The digest must not assert what it has not loaded or cannot know."""
 
@@ -367,6 +448,37 @@ class WeeklyStamps(unittest.TestCase):
              mock.patch.object(weekly, "STAMP", self.stamp):
             self.assertEqual(weekly.main(["--if-due"]), 0)
         self.assertEqual(weekly.last_run(self.stamp), self.ROTATION)
+
+
+class WeeklyUnknownRows(unittest.TestCase):
+    """An unreadable page is not the same as a game that cannot be played."""
+
+    def test_unreadable_row_is_reported_not_called_unplayable(self):
+        import contextlib
+        import io
+
+        unknown = {
+            "store": "Epic", "title": "Skull and Bones Deluxe Edition",
+            "verdict": "UNKNOWN", "why": "GFN support could not be checked",
+            "window": "ends 2026-12-17", "stores": [], "tier": "?",
+            "verified": "?", "link": "https://example.test/",
+        }
+        args = weekly.argparse.Namespace(
+            json=False, links=False, all=False, owned=None, owned_gog=None,
+            refresh=False, include_demos=False, wait=False, if_due=False,
+        )
+        out = io.StringIO()
+        with mock.patch.object(weekly.epic, "load_catalog", return_value={"x"}), \
+             mock.patch.object(weekly.core, "load_ownership",
+                               return_value=({"Epic": set(), "GOG": set()}, 0)), \
+             mock.patch.object(weekly, "epic_rows", return_value=[unknown]), \
+             mock.patch.object(weekly, "gog_rows", return_value=[]), \
+             contextlib.redirect_stdout(out):
+            status = weekly.run(args)
+        text = out.getvalue()
+        self.assertEqual(status, 1)
+        self.assertIn("COULD NOT CHECK", text)
+        self.assertNotIn("not playable via the store", text)
 
 
 class StoreOwnership(unittest.TestCase):

@@ -129,7 +129,11 @@ def run(args):
     urgent = [r for r in rows if r["verdict"] == "CLAIM" and r["phase"] == "now"]
     later = [r for r in rows if r["verdict"] == "CLAIM" and r["phase"] == "later"]
     owned = [r for r in rows if r["verdict"] == "OWNED"]
-    ignored = [r for r in rows if r["verdict"] not in ("CLAIM", "OWNED")]
+    # An unreadable page is not a verdict. Report it as unchecked rather than
+    # filing it with the titles that are genuinely not playable.
+    unknown = [r for r in rows if r["verdict"] == "UNKNOWN"]
+    ignored = [r for r in rows
+               if r["verdict"] not in ("CLAIM", "OWNED", "UNKNOWN")]
 
     if args.links:
         for r in urgent + later:
@@ -151,9 +155,10 @@ def run(args):
             "claim_now": clean(urgent),
             "later": clean(later),
             "owned": clean(owned),
+            "could_not_check": clean(unknown),
             "ignored": clean(ignored),
         }, indent=2))
-        return 0 if not failures else 1
+        return 0 if not failures and not unknown else 1
 
     print("=" * 100)
     print(f"WEEKLY DIGEST -- {datetime.date.today():%A %d %B %Y}")
@@ -169,6 +174,8 @@ def run(args):
     print_block(f"CLAIM NOW -- free and streams on the Chromebook ({len(urgent)})", urgent)
     print_block(f"WORTH GRABBING, NO DEADLINE ({len(later)})", later)
     print_block(f"ALREADY YOURS ({len(owned)})", owned)
+    if unknown:
+        print_block(f"COULD NOT CHECK ({len(unknown)})", unknown)
 
     if args.all:
         print_block(f"IGNORED -- not playable via the store giving it away ({len(ignored)})", ignored)
@@ -177,7 +184,7 @@ def run(args):
               f"(use --all to see them)")
 
     print("\nReminder: a store's giveaway only helps where GFN lists that same store.")
-    return 0 if not failures else 1
+    return 0 if not failures and not unknown else 1
 
 
 def main(argv=None):

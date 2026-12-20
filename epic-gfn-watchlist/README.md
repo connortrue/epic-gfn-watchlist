@@ -157,7 +157,7 @@ python3 -m unittest -v test_toolkit
 python3 -m unittest -v test_cloud
 ```
 
-63 offline tests in total (30 in `test_toolkit`, 33 in `test_cloud`), stdlib
+93 offline tests in total (48 in `test_toolkit`, 45 in `test_cloud`), stdlib
 `unittest` only — no network, no fixture files, runs in under a second. The
 toolkit tests cover the three places a manual run cannot reach:
 
@@ -173,7 +173,7 @@ or expired windows), the GraphQL pagination rule (the endpoint caps a page at
 actually returned), the deal dedupe (a game in both the rotation feed and the
 deals list is shown once), the bucketing, and the cloud-PC rule.
 
-One known limitation is documented rather than tested: status is matched against flattened page text, so a title that itself contains a status word can win over the real badge. That is harmless because only the exact value `Available` can enable a `CLAIM` — every misparse resolves to a not-playable status.
+The GFN page parser reads the labelled blocks (`Membership`, `Last verified`, `Available on`) and store rows that end with `Open store`. Both the current layout (status reads `Available on GeForce NOW`, several store rows on one line) and the older one are tested. A layout change makes a title `UNKNOWN` rather than wrong, because only the exact value `Available` can enable a `CLAIM`.
 
 ## One combined weekly run
 

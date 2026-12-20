@@ -218,7 +218,10 @@ def match(title, slug_set):
 
 def product_url(item):
     slug = (item.get("epic_slug") or "").strip()
-    if slug and not re.fullmatch(r"[0-9a-f]{32}", slug):
+    # Epic writes productSlug "[]" for an unrevealed giveaway, and a bare
+    # hash for some titles. Neither is a page path, so fall back to search.
+    if (re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug)
+            and not re.fullmatch(r"[0-9a-f]{32}", slug)):
         return f"https://store.epicgames.com/en-US/p/{slug}"
     return "https://store.epicgames.com/en-US/browse?" + urlencode({
         "q": item["title"]
@@ -277,8 +280,18 @@ def parse_game_detail(body):
          if line == "Membership" or line.startswith("Membership ")),
         len(lines),
     )
-    found = [line for line in lines[:membership] if line in statuses]
-    status = found[0] if len(found) == 1 else "?"
+    # The current page puts the status in a sentence ("Available on GeForce
+    # NOW"); the older page had the bare word on its own line.
+    state_re = re.compile(
+        r"^(Available|Unavailable|Coming Soon|Delisted)"
+        r"(?: on GeForce NOW)?$"
+    )
+    found = {
+        match.group(1)
+        for line in lines[:membership]
+        for match in (state_re.match(line),) if match
+    }
+    status = found.pop() if len(found) == 1 else "?"
 
     text = "\n".join(lines)
     tier_match = re.search(
@@ -292,21 +305,21 @@ def parse_game_detail(body):
     )
     names = {
         "Steam": "Steam", "Epic": "Epic", "Epic Games": "Epic",
-        "Ubisoft Connect": "Ubisoft Connect", "Xbox": "Xbox",
-        "EA App": "EA App", "GOG": "GOG", "Battle.net": "Battle.net",
-        "NVIDIA Bundle": "NVIDIA Bundle",
+        "Ubisoft": "Ubisoft", "Ubisoft Connect": "Ubisoft Connect",
+        "Xbox": "Xbox", "EA App": "EA App", "GOG": "GOG",
+        "Battle.net": "Battle.net", "NVIDIA Bundle": "NVIDIA Bundle",
     }
     stores = set()
-    # Require a store-row structure and an "Open store" action.
+    # Require the "Open store" action. The current page writes one or more
+    # rows on a single line, each ending "Open store ↗"; the older page had
+    # one row per line ending "Open store". Split on the action so both work.
     for i, line in enumerate(lines):
         if "Open store" not in line:
             continue
-        for label, canonical in names.items():
-            if re.fullmatch(
-                re.escape(label) + r"\s*[·.]\s*.+?\s+Open store",
-                line,
-            ):
-                stores.add(canonical)
+        for row in line.split("Open store"):
+            label = row.replace("↗", "").strip().split("·")[0].strip()
+            if label in names:
+                stores.add(names[label])
         if line == "Open store":
             for candidate in lines[max(membership + 1, i - 5):i]:
                 if candidate in names:
