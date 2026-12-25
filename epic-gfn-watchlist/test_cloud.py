@@ -21,6 +21,7 @@ Covered here, and not by test_toolkit.py:
 """
 
 import datetime
+import os
 import unittest
 from unittest import mock
 
@@ -487,6 +488,28 @@ class TestUpcoming(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["phase"], "later")
         self.assertEqual(rows[0]["bucket"], "UPCOMING")
+
+
+class TestWeeklyCloudSchedule(unittest.TestCase):
+    """The repo schedule has a Monday 08:15 Central cloud run."""
+
+    HERE = os.path.dirname(os.path.abspath(__file__))
+
+    def read(self, name):
+        with open(os.path.join(self.HERE, name)) as fh:
+            return fh.read()
+
+    def test_monday_0815_slot_declared(self):
+        text = self.read("install_cron.sh")
+        self.assertIn('CLOUD_HOURMIN="15 8"', text)
+        self.assertIn("* * 1", text)
+        self.assertIn("CLOUD_RUN=\"$DIR/run_weekly_cloud.sh\"", text)
+        self.assertRegex(text, r"%s \* \* 1 cd %s && %s")
+
+    def test_cloud_runner_uses_if_due(self):
+        text = self.read("run_weekly_cloud.sh")
+        self.assertIn('DUE="--if-due"', text)
+        self.assertIn('"$PY" weekly_cloud.py $DUE $EXTRA', text)
 
 
 if __name__ == "__main__":

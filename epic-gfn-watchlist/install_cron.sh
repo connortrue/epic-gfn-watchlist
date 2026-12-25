@@ -17,6 +17,10 @@ DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 RUN="$DIR/run_weekly.sh"
 MARK="# epic-gfn-watchlist"
 HOURMIN="17 12"
+# Monday 08:15 machine-local (Central for Connor); weekly_cloud.py --if-due
+# still decides whether the rotation is due.
+CLOUD_RUN="$DIR/run_weekly_cloud.sh"
+CLOUD_HOURMIN="15 8"
 
 MODE=install
 for arg in "$@"; do
@@ -28,11 +32,12 @@ for arg in "$@"; do
     esac
 done
 
-chmod +x "$RUN" 2>/dev/null || true
+chmod +x "$RUN" "$CLOUD_RUN" 2>/dev/null || true
 
 entries() {
     printf '%s schedule -- remove with install_cron.sh --remove\n' "$MARK"
     printf '%s * * * cd %s && %s\n' "$HOURMIN" "$DIR" "$RUN"
+    printf '%s * * 1 cd %s && %s\n' "$CLOUD_HOURMIN" "$DIR" "$CLOUD_RUN"
     printf '@reboot sleep 120 && cd %s && %s\n' "$DIR" "$RUN"
 }
 
@@ -75,14 +80,15 @@ fi
 UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     if [ "$MODE" = show ]; then
-        systemctl --user list-timers epic-gfn-watchlist.timer --no-pager 2>/dev/null || echo "not installed"
+        systemctl --user list-timers epic-gfn-watchlist.timer epic-gfn-watchlist-cloud.timer --no-pager 2>/dev/null || echo "not installed"
         exit 0
     fi
     if [ "$MODE" = remove ]; then
-        systemctl --user disable --now epic-gfn-watchlist.timer 2>/dev/null || true
-        rm -f "$UNITS/epic-gfn-watchlist.service" "$UNITS/epic-gfn-watchlist.timer"
+        systemctl --user disable --now epic-gfn-watchlist.timer epic-gfn-watchlist-cloud.timer 2>/dev/null || true
+        rm -f "$UNITS/epic-gfn-watchlist.service" "$UNITS/epic-gfn-watchlist.timer" \
+              "$UNITS/epic-gfn-watchlist-cloud.service" "$UNITS/epic-gfn-watchlist-cloud.timer"
         systemctl --user daemon-reload 2>/dev/null || true
-        echo "removed the systemd user timer."
+        echo "removed the systemd user timers."
         exit 0
     fi
     mkdir -p "$UNITS"
@@ -106,11 +112,30 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+    cat > "$UNITS/epic-gfn-watchlist-cloud.service" <<EOF
+[Unit]
+Description=Weekly multi-service freebies digest
+
+[Service]
+Type=oneshot
+ExecStart=$CLOUD_RUN
+EOF
+    cat > "$UNITS/epic-gfn-watchlist-cloud.timer" <<EOF
+[Unit]
+Description=Monday 08:15 Central multi-service digest
+
+[Timer]
+OnCalendar=Mon *-*-* 08:15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
     systemctl --user daemon-reload
-    systemctl --user enable --now epic-gfn-watchlist.timer
+    systemctl --user enable --now epic-gfn-watchlist.timer epic-gfn-watchlist-cloud.timer
     loginctl enable-linger "$(id -un)" 2>/dev/null || true
-    echo "installed a systemd user timer (daily, catching up after sleep):"
-    systemctl --user list-timers epic-gfn-watchlist.timer --no-pager | sed 's/^/  /'
+    echo "installed systemd user timers (daily catch-up, and Monday 08:15):"
+    systemctl --user list-timers epic-gfn-watchlist.timer epic-gfn-watchlist-cloud.timer --no-pager | sed 's/^/  /'
     exit 0
 fi
 

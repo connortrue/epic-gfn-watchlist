@@ -157,7 +157,7 @@ python3 -m unittest -v test_toolkit
 python3 -m unittest -v test_cloud
 ```
 
-93 offline tests in total (48 in `test_toolkit`, 45 in `test_cloud`), stdlib
+95 offline tests in total (48 in `test_toolkit`, 47 in `test_cloud`), stdlib
 `unittest` only — no network, no fixture files, runs in under a second. The
 toolkit tests cover the three places a manual run cannot reach:
 
@@ -221,9 +221,15 @@ Each run appends to `weekly.log` with a timestamp and its exit status, so
 `tail -n 40 weekly.log` shows you Thursday's digest whenever you look. A failed
 or `PARTIAL RUN` week is not marked done, so the next day retries it.
 
+The same installer adds a Monday 08:15 Central entry for the multi-service
+digest (`run_weekly_cloud.sh` runs `weekly_cloud.py --if-due` and logs to
+`weekly_cloud.log`). The daily and Thursday entries are kept as they are.
+
 ```bash
 ./run_weekly.sh              # run only if a rotation is unhandled
 ./run_weekly.sh --force      # run now anyway
+./run_weekly_cloud.sh        # Monday multi-service digest, only if due
+./run_weekly_cloud.sh --force
 ./install_cron.sh --show     # what is scheduled
 ./install_cron.sh --remove   # undo it
 ```
@@ -331,8 +337,10 @@ python3 weekly_cloud.py
 Same buckets as `cloud_watchlist.py`, in one digest with its own rotation
 stamp (`.last_cloud_run`), so it can be cron'd independently of `weekly.py`.
 `--if-due` runs only if a rotation is unhandled; `--wait` sleeps until the
-Thursday rotation first. It is **not** wired into the existing cron schedule —
-that is a decision for the owner, not this change.
+Thursday rotation first. The repo's schedule runs it every Monday at 08:15
+Central through `run_weekly_cloud.sh`, which calls `weekly_cloud.py --if-due` and
+logs to `weekly_cloud.log`. The daily `run_weekly.sh` entry and the Thursday
+10:15 Central run are unchanged.
 
 ## GOG freebies
 
