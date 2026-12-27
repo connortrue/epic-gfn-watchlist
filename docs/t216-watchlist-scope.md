@@ -3,6 +3,9 @@
 Checked 27 December 2026. This note covers `watchlist.py`, `weekly.py`,
 `cloud_watchlist.py` and `weekly_cloud.py` in `epic-gfn-watchlist/`.
 
+The old four scripts stay as they are until Connor retires them, and the new
+watcher runs beside them.
+
 ## The scope problem in one line
 
 All four scripts answer: "Can I play this free game on a cloud service?"
