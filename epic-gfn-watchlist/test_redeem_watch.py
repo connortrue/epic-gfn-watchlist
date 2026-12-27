@@ -61,6 +61,14 @@ SAMPLE_ATOM = """<?xml version="1.0" encoding="utf-8"?>
     <category term="platform:PC"/>
     <category term="type:GAME"/>
   </entry>
+  <entry>
+    <title>GOG (Game, PC) - Some GOG Game</title>
+    <link href="https://www.gog.com/en/game/some_gog_game"/>
+    <updated>2026-12-26T12:00:00Z</updated>
+    <category term="source:GOG"/>
+    <category term="platform:PC"/>
+    <category term="type:GAME"/>
+  </entry>
 </feed>
 """
 
@@ -211,16 +219,27 @@ class CodeAlerts(unittest.TestCase):
 
 
 class SourceParsing(unittest.TestCase):
-    def test_lootscraper_parser_keeps_prime_pc_games_only(self):
+    def test_lootscraper_parser_keeps_prime_and_gog_pc_games_only(self):
         offers = rw.parse_lootscraper_atom(SAMPLE_ATOM)
-        self.assertEqual(len(offers), 1)
-        offer = offers[0]
+        self.assertEqual(len(offers), 2)
+        by_store = {offer["store"]: offer for offer in offers}
+        self.assertEqual(set(by_store), {"Prime Gaming", "GOG"})
+        offer = by_store["Prime Gaming"]
         self.assertEqual(offer["title"], "WarBreeds")
-        self.assertEqual(offer["store"], "Prime Gaming")
         self.assertEqual(offer["url"],
                          "https://luna.amazon.com/claims/warbreeds-gog/dp/amzn1.pg.item.1")
         self.assertTrue(offer["key"].startswith("prime:warbreeds:"))
         self.assertEqual(offer["note"], "Prime membership required")
+        gog = by_store["GOG"]
+        self.assertEqual(gog["title"], "Some GOG Game")
+        self.assertEqual(gog["url"], "https://www.gog.com/en/game/some_gog_game")
+        self.assertTrue(gog["key"].startswith("gog:some-gog-game:"))
+        self.assertEqual(gog["note"], "Free on GOG")
+
+    def test_watcher_has_no_direct_gog_catalog_source(self):
+        # GOG's User Agreement bans automated extraction tools; GOG entries
+        # may only arrive through the allowed LootScraper feed.
+        self.assertFalse(hasattr(rw, "gog_offers"))
 
     def test_epic_free_offer_conversion(self):
         item = {"title": "Monument Valley 3", "until": "2027-01-07",
@@ -243,8 +262,7 @@ class SourceParsing(unittest.TestCase):
         with mock.patch.object(rw, "epic_free_offers", return_value=[good]), \
              mock.patch.object(rw, "epic_deal_offers",
                                side_effect=RuntimeError("Epic GraphQL 403")), \
-             mock.patch.object(rw, "gog_offers", return_value=[]), \
-             mock.patch.object(rw, "prime_offers", return_value=[]):
+             mock.patch.object(rw, "lootscraper_offers", return_value=[]):
             offers, errors = rw.collect_offers(now=NOW)
         self.assertEqual(offers, [good])
         self.assertEqual(len(errors), 1)
@@ -275,10 +293,11 @@ class EmailContent(unittest.TestCase):
         alerts = [{"kind": "offer", "key": "offer:x", "title": "Hades",
                    "store": "Epic", "url": "https://example.test/hades",
                    "until": "", "note": "", "code": ""}]
-        _, body = rw.compose_email(alerts, ["GOG free games: URLError: down"],
-                                   "2026-12-27")
+        _, body = rw.compose_email(
+            alerts, ["LootScraper (Prime/GOG): URLError: down"], "2026-12-27"
+        )
         self.assertIn("COULD NOT CHECK", body)
-        self.assertIn("GOG free games: URLError: down", body)
+        self.assertIn("LootScraper (Prime/GOG): URLError: down", body)
 
 
 class EmailConfig(unittest.TestCase):
@@ -289,15 +308,53 @@ class EmailConfig(unittest.TestCase):
         "WATCHER_SMTP_PASSWORD": "app-password",
         "WATCHER_EMAIL_TO": "connor@example.test",
     }
+    BREVO_ENV = {
+        "WATCHER_BREVO_LOGIN": "12345@smtp-brevo.com",
+        "WATCHER_BREVO_KEY": "brevo-smtp-key",
+        "WATCHER_EMAIL_TO": "connor@example.test",
+    }
 
-    def test_reads_settings_and_allows_a_to_override(self):
+    def test_reads_legacy_smtp_settings_and_allows_a_to_override(self):
         config = rw.email_config(env=self.ENV, to="other@example.test")
+        self.assertEqual(config["route"], "smtp")
         self.assertEqual(config["host"], "smtp.gmail.com")
         self.assertEqual(config["port"], 587)
         self.assertEqual(config["user"], "sender@example.test")
         self.assertEqual(config["password"], "app-password")
         self.assertEqual(config["from"], "sender@example.test")
         self.assertEqual(config["to"], "other@example.test")
+
+    def test_brevo_route_uses_brevo_login_key_and_relay(self):
+        config = rw.email_config(env=self.BREVO_ENV)
+        self.assertEqual(config["route"], "brevo")
+        self.assertEqual(config["host"], "smtp-relay.brevo.com")
+        self.assertEqual(config["port"], 587)
+        self.assertEqual(config["user"], "12345@smtp-brevo.com")
+        self.assertEqual(config["password"], "brevo-smtp-key")
+        self.assertEqual(config["from"], "12345@smtp-brevo.com")
+        self.assertEqual(config["to"], "connor@example.test")
+
+    def test_brevo_uses_watcher_email_from_when_set(self):
+        env = dict(self.BREVO_ENV, WATCHER_EMAIL_FROM="sender@example.test")
+        config = rw.email_config(env=env)
+        self.assertEqual(config["from"], "sender@example.test")
+
+    def test_brevo_wins_when_both_routes_are_configured(self):
+        env = dict(self.ENV)
+        env.update(self.BREVO_ENV)
+        config = rw.email_config(env=env)
+        self.assertEqual(config["route"], "brevo")
+        self.assertEqual(config["host"], "smtp-relay.brevo.com")
+        self.assertEqual(config["user"], "12345@smtp-brevo.com")
+
+    def test_partial_brevo_settings_report_missing_key(self):
+        env = {
+            "WATCHER_BREVO_LOGIN": "12345@smtp-brevo.com",
+            "WATCHER_EMAIL_TO": "connor@example.test",
+        }
+        with self.assertRaises(ValueError) as caught:
+            rw.email_config(env=env)
+        self.assertIn("WATCHER_BREVO_KEY", str(caught.exception))
 
     def test_rejects_missing_password(self):
         env = dict(self.ENV)
@@ -476,7 +533,7 @@ class RunFlow(TempDirCase):
         calls = []
         with mock.patch.object(rw, "collect_offers",
                                return_value=([self.offer()],
-                                             ["GOG free games: URLError: down"])), \
+                                             ["LootScraper (Prime/GOG): URLError: down"])), \
              mock.patch.object(rw, "send_email",
                                side_effect=lambda *args: calls.append(args)):
             code = rw.run_once(self.list_path, self.state_path, send=True,

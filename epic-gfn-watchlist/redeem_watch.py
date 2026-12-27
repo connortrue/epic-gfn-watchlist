@@ -14,26 +14,34 @@ Watch list columns:
 Sources checked today:
     Epic weekly free promotions (current only)
     Epic off-rotation 100%-off base games
-    GOG limited-time giveaways and free-to-keep titles
-    Prime Gaming PC games from the public LootScraper Atom feed
+    Prime Gaming PC games and GOG PC games from the public LootScraper
+    Atom feed (the watcher does not call GOG or Amazon directly)
 
 The script does not log in to a store, check whether a code was already used,
 or scrape arbitrary store pages. A store page is the link the email tells you
-to open; the feeds tell the watcher when a watched game is free.
+to open; the feeds tell the watcher when a watched game is free. See
+CREDITS.md for source credit and docs/t216-tool-landscape.md for the terms
+check.
 
 Usage:
     python3 redeem_watch.py --list redeem-watch.csv
     python3 redeem_watch.py --list redeem-watch.csv --send
 
-Preview is the default. --send uses SMTP settings from the environment:
+Preview is the default. --send uses Brevo SMTP settings when present:
+    WATCHER_BREVO_LOGIN    Brevo SMTP login from the SMTP & API page
+    WATCHER_BREVO_KEY      Brevo SMTP key (not the API key)
+    WATCHER_EMAIL_FROM     verified sender (defaults to the Brevo login)
+    WATCHER_EMAIL_TO       recipient (or pass --to)
+
+The old SMTP route still works when Brevo settings are absent:
     WATCHER_SMTP_HOST      default smtp.gmail.com
     WATCHER_SMTP_PORT      default 587 (465 uses SMTP over SSL)
     WATCHER_SMTP_USER      SMTP login (also the default From address)
-    WATCHER_SMTP_PASSWORD  SMTP password or Gmail app password
+    WATCHER_SMTP_PASSWORD  SMTP password or app password
     WATCHER_EMAIL_FROM     optional From address
     WATCHER_EMAIL_TO       recipient (or pass --to)
 
-Stdlib only. No API keys, no paid account.
+Stdlib only. No paid account; free Brevo SMTP is optional.
 """
 
 import argparse
@@ -52,7 +60,6 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 import epic_deals
-import gog_watchlist as gog
 import toolkit_core as core
 import watchlist as epic
 
@@ -193,29 +200,16 @@ def epic_deal_offers(now=None, force=False):
     return offers
 
 
-def gog_offers(now=None, force=False):
-    free = gog.load_free(force=force)
-    offers = []
-    for item in free:
-        if gog.NOISE_RE.search(item["title"]):
-            continue
-        kind = "giveaway" if item["giveaway"] else "free"
-        slug = item.get("slug") or epic.slugify(item["title"])
-        offers.append(_offer(
-            title=item["title"],
-            store="GOG",
-            url=item.get("url") or "",
-            until="",
-            note=("Limited-time giveaway" if item["giveaway"]
-                  else "Free to keep"),
-            key=f"gog:{slug}:{kind}",
-            slugs=(slug,),
-        ))
-    return offers
+# Read Prime and GOG only through LootScraper's public feed. Do not add a direct
+# GOG catalogue call: GOG User Agreement 11.1(e) bans automated extraction tools.
+FEED_STORES = (
+    ("source:amazon", "Prime Gaming", "prime", "Prime membership required"),
+    ("source:gog", "GOG", "gog", "Free on GOG"),
+)
 
 
 def parse_lootscraper_atom(raw):
-    """Return Prime Gaming PC game offers from the LootScraper Atom feed."""
+    """Return Prime Gaming and GOG PC game offers from LootScraper."""
     if isinstance(raw, bytes):
         raw = raw.decode("utf-8", "replace")
     root = ET.fromstring(raw)
@@ -225,8 +219,14 @@ def parse_lootscraper_atom(raw):
             (cat.attrib.get("term") or "").strip().casefold()
             for cat in entry.findall("a:category", ATOM_NS)
         }
-        if not {"source:amazon", "platform:pc", "type:game"} <= categories:
+        if not {"platform:pc", "type:game"} <= categories:
             continue
+        feed_store = next(
+            (item for item in FEED_STORES if item[0] in categories), None
+        )
+        if feed_store is None:
+            continue
+        _source, store_name, key_prefix, note = feed_store
         entry_title = (entry.findtext("a:title", default="", namespaces=ATOM_NS)
                        or "").strip()
         if " - " in entry_title:
@@ -246,15 +246,15 @@ def parse_lootscraper_atom(raw):
         day = updated[:10] if updated else "unknown"
         offers.append(_offer(
             title=title,
-            store="Prime Gaming",
+            store=store_name,
             url=link,
-            note="Prime membership required",
-            key=f"prime:{slug}:{day}",
+            note=note,
+            key=f"{key_prefix}:{slug}:{day}",
         ))
     return offers
 
 
-def prime_offers(now=None, force=False):
+def lootscraper_offers(now=None, force=False):
     return parse_lootscraper_atom(epic.fetch(LOOTSCRAPER_URL, timeout=35))
 
 
@@ -264,8 +264,7 @@ def collect_offers(now=None, force=False):
     checks = (
         ("Epic free games", epic_free_offers),
         ("Epic 100%-off deals", epic_deal_offers),
-        ("GOG free games", gog_offers),
-        ("Prime Gaming (LootScraper)", prime_offers),
+        ("LootScraper (Prime/GOG)", lootscraper_offers),
     )
     for label, source in checks:
         try:
@@ -409,21 +408,51 @@ def compose_email(alerts, errors, today):
 
 def email_config(env=None, to=None):
     env = os.environ if env is None else env
-    missing = [
-        name for name in ("WATCHER_SMTP_USER", "WATCHER_SMTP_PASSWORD")
-        if not (env.get(name) or "").strip()
-    ]
+    brevo_login = (env.get("WATCHER_BREVO_LOGIN") or "").strip()
+    brevo_key = env.get("WATCHER_BREVO_KEY") or ""
+    legacy_user = (env.get("WATCHER_SMTP_USER") or "").strip()
+    legacy_password = env.get("WATCHER_SMTP_PASSWORD") or ""
+    legacy_host = (env.get("WATCHER_SMTP_HOST") or "").strip()
+    legacy_port = (env.get("WATCHER_SMTP_PORT") or "").strip()
+    brevo_any = bool(brevo_login or brevo_key.strip())
+    legacy_any = bool(legacy_user or legacy_password.strip()
+                      or legacy_host or legacy_port)
+
+    route = "brevo" if brevo_any or not legacy_any else "smtp"
+    missing = []
+    if route == "brevo":
+        if not brevo_login:
+            missing.append("WATCHER_BREVO_LOGIN")
+        if not brevo_key.strip():
+            missing.append("WATCHER_BREVO_KEY")
+        user = brevo_login
+        password = brevo_key
+        host = "smtp-relay.brevo.com"
+        default_port = 587
+    else:
+        if not legacy_user:
+            missing.append("WATCHER_SMTP_USER")
+        if not legacy_password.strip():
+            missing.append("WATCHER_SMTP_PASSWORD")
+        user = legacy_user
+        password = legacy_password
+        host = legacy_host or "smtp.gmail.com"
+        default_port = 587
     recipient = (to or env.get("WATCHER_EMAIL_TO") or "").strip()
     if not recipient:
         missing.append("WATCHER_EMAIL_TO (or --to)")
     if missing:
-        raise ValueError("missing email settings: " + ", ".join(missing))
-    user = env["WATCHER_SMTP_USER"].strip()
+        hint = ""
+        if route == "brevo" and not brevo_any:
+            hint = "; or set WATCHER_SMTP_USER and WATCHER_SMTP_PASSWORD for the old SMTP route"
+        raise ValueError("missing email settings: " + ", ".join(missing) + hint)
+
     sender = (env.get("WATCHER_EMAIL_FROM") or user).strip()
     for label, value in (("From", sender), ("To", recipient)):
         if not EMAIL_RE.match(value):
             raise ValueError(f"invalid {label} email address: {value}")
-    raw_port = (env.get("WATCHER_SMTP_PORT") or "587").strip()
+    raw_port = legacy_port if route == "smtp" else ""
+    raw_port = raw_port or str(default_port)
     try:
         port = int(raw_port)
     except ValueError as exc:
@@ -431,10 +460,11 @@ def email_config(env=None, to=None):
     if not 1 <= port <= 65535:
         raise ValueError(f"invalid WATCHER_SMTP_PORT: {raw_port}")
     return {
-        "host": (env.get("WATCHER_SMTP_HOST") or "smtp.gmail.com").strip(),
+        "route": route,
+        "host": host,
         "port": port,
         "user": user,
-        "password": env["WATCHER_SMTP_PASSWORD"],
+        "password": password,
         "from": sender,
         "to": recipient,
     }

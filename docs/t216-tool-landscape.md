@@ -28,3 +28,20 @@ claimable or a code is ready. The closest pieces are LootScraper's public feed
 (with an RSS-to-email bridge) and free-games-claimer (auto-claim plus email),
 but both add noise or infrastructure Connor does not need. There is a real gap
 for a small watcher-to-email tool with a user-owned list.
+
+## Licence and terms check: Redeem Watch sources
+
+Checked 27 December 2026 for the sources `epic-gfn-watchlist/redeem_watch.py`
+reads. The old scripts still call GOG directly and stay as they are until
+Connor retires them.
+
+| Source | What the watcher calls | Free to use? | Automated access, terms and credit | Result |
+|---|---|---|---|---|
+| Epic Games Store | `freeGamesPromotions` JSON and the public `store.epicgames.com/graphql` deals search, with no login or key. | Yes, no fee or key. | The [Epic Games Store EULA](https://legal.epicgames.com/store/eula) (15 Jan 2025) gives a personal, non-commercial licence and bars commercial use and uses not expressly authorised. It has no explicit scraping or robot clause. Epic's general ToS bot rule covers games and says it does not apply to the Store ([general ToS](https://legal.epicgames.com/epicgames/tos)). No official public catalogue API. No credit required for factual data; give a courtesy credit and the [Fan Content](https://legal.epicgames.com/epicgames/fan-art-policy) disclaimer. | Keep, personal non-commercial use, one daily check. |
+| GOG.com direct catalogue | `catalog.gog.com/v1/catalog`, before this change. | No fee, but automated use is not allowed. | [GOG User Agreement](https://support.gog.com/hc/en-us/articles/16034990432541-GOG-User-Agreement-effective-from-9-March-2026) (effective 9 Mar 2026) §11.1(e) bans automation software, robots, bots, spiders, scripts, extraction tools and other software that interact with or collect information from GOG services. GOG has no public API. No credit requirement. | **Drop the direct GOG call.** A direct fetch of GOG's public store page hits the same clause. GOG entries are accepted only when they arrive through LootScraper's public feed. |
+| LootScraper public Atom feed | `https://feed.eikowagenknecht.com/lootscraper.xml`, filtered to Prime Gaming and GOG PC games. | Yes. | Code is [MIT](https://github.com/eikowagenknecht/lootscraper/blob/main/LICENSE) (Copyright (c) 2025 Eiko Wagenknecht). The [README](https://github.com/eikowagenknecht/lootscraper#rss-feeds) invites RSS-feed subscriptions. No published feed terms, rate limit or credit requirement was found. `robots.txt` allows normal and reference use, but disallows AI training. No credit required; give a courtesy credit. | Keep. The watcher uses its own Atom parser and never follows claim links. The GOG feed was empty on 27 Dec 2026. |
+| Prime Gaming / Amazon Luna | Not called directly. Only titles and claim links inside the LootScraper feed. | Feed is free; Prime itself needs a paid Prime membership to claim. | [Amazon Conditions of Use](https://www.amazon.com/gp/help/customer/display.html?nodeId=GLSBYFE9MGKKQXXM) bar collection of product listings, data mining, robots and extraction tools. [Luna Terms](https://www.amazon.com/gp/help/customer/display.html?nodeId=G5FYRVVJK7KFGQQN) bar commercial or illegal use. The watcher never fetches Amazon pages or claim links. No credit requirement found; give a courtesy credit. | Keep via LootScraper only; no direct Amazon access. |
+
+**Result:** one source was dropped, the direct GOG catalogue call, because GOG's
+terms ban automated extraction tools. No paid source and no source key is
+needed to read the remaining feeds. Credit lines are in `CREDITS.md`.
