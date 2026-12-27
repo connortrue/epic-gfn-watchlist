@@ -11,3 +11,7 @@ owned.txt
 weekly.log
 .last_weekly_run
 .last_cloud_run
+
+# Redeem Watch personal list (may hold codes) and local send state
+redeem-watch.csv
+.redeem_watch_state.json

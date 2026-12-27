@@ -1,0 +1,6 @@
+# Redeem Watch list. Keep the header. One game per row.
+# store is Epic, GOG, Prime Gaming, or blank for any store.
+title,store,url,code
+Monument Valley 3,Epic,https://store.epicgames.com/en-US/p/monument-valley-3-e8f642,
+WarBreeds,Prime Gaming,https://luna.amazon.com/claims/home,
+Example game with a code,Prime Gaming,https://example.test/redeem,ABCD-1234-EFGH
